@@ -1,0 +1,54 @@
+name: Broken Link or Bug Report
+description: Report a link that failed to transcribe or a problem in the app
+title: "[Bug]: "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve Rip IT! You don't need to know how to code — just tell us what happened below.
+  - type: dropdown
+    id: issue_type
+    attributes:
+      label: Type of issue
+      description: What kind of problem did you run into?
+      options:
+        - Video / audio link failed
+        - Transcription quality / language
+        - App crash
+        - UI / Other
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: App version
+      description: "Find this in Rip IT under Settings -> (!) About"
+      placeholder: e.g. 2.0.0
+  - type: input
+    id: url
+    attributes:
+      label: Example URL (optional)
+      description: If a specific video or audio link failed, paste it here so we can test it.
+      placeholder: https://...
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: What happened?
+      description: Briefly describe what you saw or any error message on screen.
+      placeholder: Tried to transcribe a 2-minute video and got an error...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone model & Android version (optional)
+      placeholder: e.g. Samsung Galaxy S23, Android 15
+  - type: textarea
+    id: logs
+    attributes:
+      label: App logs (optional)
+      description: "In Rip IT, go to Settings -> View Logs -> Copy, then paste here (optional, super helpful!)."
+      placeholder: Paste logs here if you have them...
+      render: text

@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <service
+            android:name="expo.modules.mediatranscriber.MediaTranscriberService"
+            android:foregroundServiceType="mediaProcessing"
+            android:stopWithTask="false"
+            android:exported="false" />
+    </application>
+</manifest>

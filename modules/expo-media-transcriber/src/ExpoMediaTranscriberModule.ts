@@ -1,0 +1,17 @@
+import { NativeModule, requireNativeModule } from 'expo';
+
+declare class ExpoMediaTranscriberModule extends NativeModule {
+  startTranscription(url: string): void;
+  stopTranscription(): void;
+  updateTranscriptionProgress(progress: number): void;
+  showFinishedNotification(resultText: string): void;
+  updateYtDlp(): Promise<string>;
+  autoUpdateYtDlpIfDue(): Promise<string>;
+  sendTextToApp(packageName: string, text: string): Promise<string>;
+  cactusInitBundled(): Promise<boolean>;
+  cactusTranscribeWav(wavPath: string, language?: string | null): Promise<string>;
+  cactusRelease(): Promise<void>;
+  splitWavToChunks(wavPath: string, chunkSeconds: number): Promise<string[]>;
+}
+
+export default requireNativeModule<ExpoMediaTranscriberModule>('ExpoMediaTranscriber');

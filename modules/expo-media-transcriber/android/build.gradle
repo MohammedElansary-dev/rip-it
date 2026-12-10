@@ -1,0 +1,46 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.mediatranscriber'
+version = '0.1.0'
+
+dependencies {
+  implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+  implementation 'io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1'
+  // aria2c: external native downloader. Used as --downloader libaria2c.so for
+  // sites (TikTok, Instagram) that block yt-dlp's default Python HTTP transport.
+  // Optional at runtime: the service falls back to the default downloader if
+  // Aria2c fails to initialize, so this cannot break existing downloads.
+  implementation 'io.github.junkfood02.youtubedl-android:aria2c:0.18.1'
+}
+
+android {
+  namespace "expo.modules.mediatranscriber"
+  if (rootProject.ext.has('ndkVersion')) {
+    ndkVersion rootProject.ext.ndkVersion
+  }
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+    ndk {
+      abiFilters 'arm64-v8a'
+    }
+    externalNativeBuild {
+      cmake {
+        cppFlags "-std=c++17 -O2"
+        arguments "-DANDROID_STL=c++_shared", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      path "src/main/cpp/CMakeLists.txt"
+      version "3.22.1"
+    }
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
