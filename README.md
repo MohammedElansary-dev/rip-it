@@ -35,6 +35,8 @@ Want to just use the app without building anything? Download the ready-to-instal
 2. Tap the downloaded file to open it.
 3. If Android asks, tap **Settings** and allow **Install unknown apps** for your browser or file manager, then tap **Install**.
 
+> **Auto-updates via Obtainium:** Already use [Obtainium](https://obtainium.imranr.dev/)? Paste `https://github.com/MohammedElansary-dev/rip-it` into Obtainium to install Rip IT and get automatic updates straight from GitHub Releases.
+
 ---
 
 ## Why You'll Love Rip IT
