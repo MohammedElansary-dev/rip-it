@@ -5,11 +5,11 @@
 # Rip IT
 
 **Turn any video or audio link into clean text — right on your Android phone.**  
-100% offline, free, and private.
+On-device AI transcription, free, and private (internet is only used to fetch the link).
 
 ![Version 2.0.0](https://img.shields.io/badge/Version-2.0.0-A3E635?style=flat-square&labelColor=0A0A0A)
 ![Platform Android](https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&labelColor=0A0A0A)
-![100% Offline](https://img.shields.io/badge/100%25-Offline-00D4AA?style=flat-square&labelColor=0A0A0A)
+![Offline AI](https://img.shields.io/badge/Offline_AI-On_Device-00D4AA?style=flat-square&labelColor=0A0A0A)
 ![No Ads](https://img.shields.io/badge/No_Ads-Zero_Tracking-8B5CF6?style=flat-square&labelColor=0A0A0A)
 ![License GPLv3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square&labelColor=0A0A0A)
 
@@ -33,15 +33,17 @@ Want to just use the app without building anything? Download the ready-to-instal
 
 1. Open the [**Releases**](https://github.com/MohammedElansary-dev/rip-it/releases) page on your Android phone and download the latest `.apk` file.
 2. Tap the downloaded file to open it.
-3. If Android asks, tap **Settings** and allow **Install unknown apps** for your browser or file manager, then tap **Install**.
+3. If Android asks, tap **Settings** and allow **Install unknown apps** for your browser or file manager, then tap **Install**. *(If Google Play Protect shows an "Unrecognized developer" prompt because the app isn't on the Play Store yet, tap **More details → Install anyway**.)*
 
-> **Auto-updates via Obtainium:** Already use [Obtainium](https://obtainium.imranr.dev/)? Paste `https://github.com/MohammedElansary-dev/rip-it` into Obtainium to install Rip IT and get automatic updates straight from GitHub Releases.
+[![Get it on Obtainium](https://img.shields.io/badge/Get_it_on-Obtainium-6B4CE6?style=for-the-badge&logo=android&logoColor=white)](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.riplabs.ripit%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FMohammedElansary-dev%2Frip-it%22%2C%22author%22%3A%22MohammedElansary-dev%22%2C%22name%22%3A%22Rip%20IT%22%7D)
+
+*(Clicking the button opens Obtainium on your phone for automatic updates straight from GitHub Releases.)*
 
 ---
 
 ## Why You'll Love Rip IT
 
-- **100% Private & Offline** — Speech recognition runs directly on your phone. No accounts, no subscriptions, no ads, no tracking, and your audio is never sent to the cloud.
+- **Private & On-Device AI** — Speech recognition runs completely offline on your phone (internet is only used to fetch the link). No accounts, no subscriptions, no ads, no tracking, and your audio is never sent to any AI cloud server.
 - **Share From Any App** — Tap **Share → Rip IT** from your browser or media apps (or paste any link directly), powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) with support for thousands of sites.
 - **7 Languages, Automatically Detected** — Understands **English, Spanish, French, German, Italian, Dutch, and Polish** automatically — or you can pick the language manually.
 - **One-Tap Send to AI Apps** — Instantly send any transcript to **ChatGPT, Claude, Gemini, Copilot, Perplexity, or NotebookLM** with your own custom prompt prefix or suffix (like *"Summarize this in 5 bullet points:"*).
@@ -138,6 +140,7 @@ Contributions, bug reports, and ideas are always welcome!
 
 - **Found a broken link or bug, or want a new feature/language?** Open a friendly [GitHub Issue](https://github.com/MohammedElansary-dev/rip-it/issues) — no coding knowledge needed.
 - **Want to improve the code or add a language/shortcut?** Fork the repo, create a branch, and open a Pull Request.
+- **Find Rip IT useful?** Leaving a ⭐ on GitHub helps others discover it!
 
 ---
 
