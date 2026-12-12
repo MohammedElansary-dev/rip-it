@@ -284,41 +284,53 @@ export function formatAsTimed(
 }
 
 /**
- * Builds a clean filename stem from a source URL, local filename, or current date.
+ * Builds a clean filename for Plain (`.txt`), Timed (`_timed.txt`), or SubRip (`.srt`) exports.
  */
-export function buildSrtFileName(url?: string): string {
+export function buildExportFileName(url?: string, format: ExportFormat = 'plain'): string {
   const raw = (url ?? '').trim();
+  const ext = format === 'srt' ? 'srt' : 'txt';
+  const suffix = format === 'timed' ? '_timed' : '';
+
   if (raw.startsWith('local://')) {
     const fileName = raw.slice('local://'.length);
     const stem = fileName
       .replace(/\.[^.]+$/, '')
       .replace(/[^a-zA-Z0-9_-]+/g, '_')
       .replace(/^_+|_+$/g, '');
-    return `${stem || 'rip-it'}.srt`;
+    return `${stem || 'rip-it'}${suffix}.${ext}`;
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
   try {
     const match = raw.match(/^https?:\/\/(?:www\.)?([^./]+)/i);
     const domain = match?.[1]?.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'rip-it';
-    return `${domain}-${stamp}.srt`;
+    return `${domain}-${stamp}${suffix}.${ext}`;
   } catch {
-    return `rip-it-${stamp}.srt`;
+    return `rip-it-${stamp}${suffix}.${ext}`;
   }
 }
 
 /**
- * Saves `.srt` subtitle content via Android Storage Access Framework (or browser download on web).
+ * Builds a clean `.srt` filename stem from a source URL, local filename, or current date.
  */
-export async function saveSrtFile(
-  srtContent: string,
+export function buildSrtFileName(url?: string): string {
+  return buildExportFileName(url, 'srt');
+}
+
+/**
+ * Saves `.srt` or `.txt` content via Android Storage Access Framework (or browser download on web).
+ */
+export async function saveExportFile(
+  content: string,
+  format: ExportFormat,
   url?: string
 ): Promise<'saved' | 'cancelled'> {
-  const fileName = buildSrtFileName(url);
+  const fileName = buildExportFileName(url, format);
+  const primaryMime = format === 'srt' ? 'application/x-subrip' : 'text/plain';
 
   if (Platform.OS === 'web') {
     if (typeof document !== 'undefined') {
-      const blob = new Blob([srtContent], { type: 'application/x-subrip;charset=utf-8' });
+      const blob = new Blob([content], { type: `${primaryMime};charset=utf-8` });
       const href = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = href;
@@ -342,7 +354,7 @@ export async function saveSrtFile(
     fileUri = await FileSystem.StorageAccessFramework.createFileAsync(
       perms.directoryUri,
       fileName,
-      'application/x-subrip'
+      primaryMime
     );
   } catch {
     fileUri = await FileSystem.StorageAccessFramework.createFileAsync(
@@ -352,8 +364,18 @@ export async function saveSrtFile(
     );
   }
 
-  await FileSystem.writeAsStringAsync(fileUri, srtContent, {
+  await FileSystem.writeAsStringAsync(fileUri, content, {
     encoding: FileSystem.EncodingType.UTF8,
   });
   return 'saved';
+}
+
+/**
+ * Saves `.srt` subtitle content via Android Storage Access Framework (or browser download on web).
+ */
+export async function saveSrtFile(
+  srtContent: string,
+  url?: string
+): Promise<'saved' | 'cancelled'> {
+  return saveExportFile(srtContent, 'srt', url);
 }

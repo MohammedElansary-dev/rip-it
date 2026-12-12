@@ -10,7 +10,7 @@ import {
   modelShortName,
 } from '@/utils/models';
 import { getSettings, saveSettings } from '@/utils/settings';
-import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, saveSrtFile } from '@/utils/subtitles';
+import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, saveExportFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
@@ -206,16 +206,17 @@ export default function TranscribeScreen() {
     if (activeOutputText) { try { await Share.share({ message: activeOutputText }); } catch (e) { console.error(e); } }
   };
 
-  const handleSaveSrt = async () => {
-    if (!hasTimestamps) return;
+  const handleSaveFile = async () => {
+    if (!activeOutputText) return;
+    const effectiveFormat: ExportFormat = hasTimestamps ? exportFormat : 'plain';
+    const extLabel = effectiveFormat === 'srt' ? '.srt' : '.txt';
     try {
-      const srtContent = formatAsSrt(transcribedWords);
-      const result = await saveSrtFile(srtContent, currentUrl || url);
+      const result = await saveExportFile(activeOutputText, effectiveFormat, currentUrl || url);
       if (result === 'saved') {
-        showToast('Saved .srt file', 'check-circle');
+        showToast(`Saved ${extLabel} file`, 'check-circle');
       }
     } catch (e: any) {
-      Alert.alert('Save Failed', e?.message || 'Could not save .srt file.');
+      Alert.alert('Save Failed', e?.message || `Could not save ${extLabel} file.`);
     }
   };
 
@@ -417,11 +418,13 @@ export default function TranscribeScreen() {
               )}
             </View>
 
-            {/* Save .srt button — only shown in SRT mode */}
-            {status === 'finished' && !isRunning && exportFormat === 'srt' && hasTimestamps && (
-              <Pressable onPress={handleSaveSrt} style={s.quickSendBtn}>
+            {/* Save .srt / .txt file button — shown for all finished formats */}
+            {status === 'finished' && !isRunning && !!activeOutputText && (
+              <Pressable onPress={handleSaveFile} style={s.quickSendBtn}>
                 <MaterialIcons name="save-alt" size={14} color={C.accentLime} />
-                <Text style={s.quickSendBtnText}>Save .srt File</Text>
+                <Text style={s.quickSendBtnText}>
+                  {hasTimestamps && exportFormat === 'srt' ? 'Save .srt File' : 'Save .txt File'}
+                </Text>
               </Pressable>
             )}
 
