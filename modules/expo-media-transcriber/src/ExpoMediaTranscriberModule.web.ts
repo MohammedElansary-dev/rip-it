@@ -23,6 +23,15 @@ class ExpoMediaTranscriberModule extends NativeModule<{}> {
   async cactusInitBundled(): Promise<boolean> {
     return true;
   }
+  async cactusInitFromFile(_filePath: string): Promise<boolean> {
+    return true;
+  }
+  async importCustomCactModel(): Promise<null> {
+    return null;
+  }
+  async deleteCustomModelFile(_filePath: string): Promise<boolean> {
+    return true;
+  }
   async cactusTranscribeWav(_wavPath: string, _language?: string | null): Promise<string> {
     return '';
   }

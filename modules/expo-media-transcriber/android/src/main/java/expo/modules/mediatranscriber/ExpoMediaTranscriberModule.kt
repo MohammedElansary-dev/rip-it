@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -148,9 +149,12 @@ object YtDlpUpdateScheduler {
 
 class ExpoMediaTranscriberModule : Module() {
   private var pendingFilePickPromise: Promise? = null
+  private var pendingModelPickPromise: Promise? = null
 
   companion object {
     private const val PICK_MEDIA_REQUEST_CODE = 42091
+    private const val PICK_MODEL_REQUEST_CODE = 42092
+    private const val MAX_CUSTOM_MODEL_BYTES = 300L * 1024L * 1024L
   }
 
   private fun registerServiceListener() {
@@ -190,6 +194,109 @@ class ExpoMediaTranscriberModule : Module() {
     }
 
     OnActivityResult { _, payload ->
+      if (payload.requestCode == PICK_MODEL_REQUEST_CODE) {
+        val promise = pendingModelPickPromise ?: return@OnActivityResult
+        pendingModelPickPromise = null
+
+        val uri = payload.data?.data
+        if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+          promise.resolve(null)
+          return@OnActivityResult
+        }
+
+        val context = appContext.reactContext ?: run {
+          promise.reject("ERR_NO_CONTEXT", "React context is null", null)
+          return@OnActivityResult
+        }
+
+        var rawDisplayName = uri.lastPathSegment ?: "custom_model.cact"
+        try {
+          context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null
+          )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+              val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+              if (nameIdx >= 0) {
+                cursor.getString(nameIdx)?.let { if (it.isNotBlank()) rawDisplayName = it }
+              }
+            }
+          }
+        } catch (e: Exception) {
+          Log.w("ExpoMediaTranscriber", "Could not query model metadata: ${e.message}")
+        }
+
+        val baseFileName = File(rawDisplayName).name
+        if (!baseFileName.lowercase(Locale.US).endsWith(".cact")) {
+          promise.reject("ERR_INVALID_MODEL", "Please select a .cact model file.", null)
+          return@OnActivityResult
+        }
+
+        CoroutineScope(Dispatchers.IO).launch {
+          val modelsDir = File(context.filesDir, "custom_models").apply { mkdirs() }
+          val cleanStem = baseFileName
+            .removeSuffix(".cact")
+            .replace(Regex("\\.cact$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trim('_')
+            .ifEmpty { "custom_model" }
+
+          val candidate = File(modelsDir, "$cleanStem.cact")
+          val destFile = if (candidate.exists()) {
+            File(modelsDir, "${cleanStem}_${System.currentTimeMillis()}.cact")
+          } else {
+            candidate
+          }
+
+          try {
+            val inputStream = context.contentResolver.openInputStream(uri)
+              ?: throw IllegalStateException("Could not open selected .cact file.")
+
+            var totalBytes = 0L
+            inputStream.use { input ->
+              FileOutputStream(destFile).use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                  val read = input.read(buffer)
+                  if (read <= 0) break
+                  totalBytes += read
+                  if (totalBytes > MAX_CUSTOM_MODEL_BYTES) {
+                    throw IllegalArgumentException("Model file exceeds 300 MB limit.")
+                  }
+                  output.write(buffer, 0, read)
+                }
+              }
+            }
+
+            if (totalBytes <= 0L) {
+              throw IllegalArgumentException("Selected .cact file is empty.")
+            }
+
+            // Validate immediately against Cactus v4.2.x runtime before accepting
+            CactusBridge.ensureLoadedFromFile(context.applicationContext, destFile.absolutePath)
+
+            val cleanDisplayName = baseFileName.replace(Regex("\\.cact$", RegexOption.IGNORE_CASE), "")
+            promise.resolve(
+              mapOf(
+                "id" to "custom_${System.currentTimeMillis()}",
+                "name" to cleanDisplayName,
+                "fileName" to destFile.name,
+                "filePath" to destFile.absolutePath,
+                "sizeBytes" to totalBytes
+              )
+            )
+          } catch (e: Throwable) {
+            destFile.delete()
+            LogWriter.log(context, "[Cactus] importCustomCactModel failed: ${e.message}", "ERROR")
+            promise.reject("ERR_INVALID_MODEL", e.message ?: "Failed to import .cact model.", e)
+          }
+        }
+        return@OnActivityResult
+      }
+
       if (payload.requestCode != PICK_MEDIA_REQUEST_CODE) return@OnActivityResult
       val promise = pendingFilePickPromise ?: return@OnActivityResult
       pendingFilePickPromise = null
@@ -444,6 +551,67 @@ class ExpoMediaTranscriberModule : Module() {
           LogWriter.log(context, "[Cactus] cactusInitBundled failed: ${e.message}", "ERROR")
           promise.reject("ERR_CACTUS_INIT", e.message, e)
         }
+      }
+      return@AsyncFunction null
+    }
+
+    AsyncFunction("importCustomCactModel") { promise: Promise ->
+      val activity = appContext.currentActivity ?: run {
+        promise.reject("ERR_NO_ACTIVITY", "Current activity is null", null)
+        return@AsyncFunction null
+      }
+
+      pendingModelPickPromise?.reject("ERR_CANCELLED", "Model picker replaced by a new request", null)
+      pendingModelPickPromise = promise
+
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+      }
+
+      activity.runOnUiThread {
+        try {
+          activity.startActivityForResult(intent, PICK_MODEL_REQUEST_CODE)
+        } catch (e: Exception) {
+          pendingModelPickPromise = null
+          promise.reject("ERR_PICKER_FAILED", e.message ?: "Failed to open file picker", e)
+        }
+      }
+      return@AsyncFunction null
+    }
+
+    AsyncFunction("cactusInitFromFile") { filePath: String, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "React context is null", null)
+        return@AsyncFunction null
+      }
+      CoroutineScope(Dispatchers.IO).launch {
+        try {
+          CactusBridge.ensureLoadedFromFile(context.applicationContext, filePath)
+          promise.resolve(true)
+        } catch (e: Throwable) {
+          LogWriter.log(context, "[Cactus] cactusInitFromFile failed: ${e.message}", "ERROR")
+          promise.reject("ERR_CACTUS_INIT", e.message, e)
+        }
+      }
+      return@AsyncFunction null
+    }
+
+    AsyncFunction("deleteCustomModelFile") { filePath: String, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "React context is null", null)
+        return@AsyncFunction null
+      }
+      try {
+        val modelsRoot = File(context.filesDir, "custom_models").canonicalFile
+        val target = File(filePath).canonicalFile
+        val insideRoot = target.path.startsWith(modelsRoot.path + File.separator)
+        if (insideRoot && target.exists()) {
+          target.delete()
+        }
+        promise.resolve(true)
+      } catch (e: Throwable) {
+        promise.reject("ERR_DELETE_MODEL", e.message, e)
       }
       return@AsyncFunction null
     }

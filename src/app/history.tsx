@@ -1,7 +1,7 @@
 import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { clearHistory, getDb, getTranscriptions, Transcription } from '@/db/db';
 import { AppSettings, getSettings } from '@/utils/settings';
-import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, parseStoredWords, saveSrtFile } from '@/utils/subtitles';
+import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, parseStoredWords, saveExportFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
@@ -124,14 +124,15 @@ export default function HistoryScreen() {
     try { await Share.share({ message: text }); } catch (e) { console.error(e); }
   };
 
-  const handleSaveModalSrt = async (srtText: string, url?: string) => {
+  const handleSaveModalFile = async (content: string, format: ExportFormat, url?: string) => {
+    const extLabel = format === 'srt' ? '.srt' : '.txt';
     try {
-      const result = await saveSrtFile(srtText, url);
+      const result = await saveExportFile(content, format, url);
       if (result === 'saved') {
-        Alert.alert('Saved', 'Subtitles saved as .srt file.');
+        Alert.alert('Saved', `Saved as ${extLabel} file.`);
       }
     } catch (e: any) {
-      Alert.alert('Save Failed', e?.message || 'Could not save .srt file.');
+      Alert.alert('Save Failed', e?.message || `Could not save ${extLabel} file.`);
     }
   };
 
@@ -374,15 +375,21 @@ export default function HistoryScreen() {
                   <MaterialIcons name="share" size={16} color={C.primary} />
                   <Text style={styles.modalBtnText}>Share</Text>
                 </Pressable>
-                {detailFormat === 'srt' && hasTimestamps && (
-                  <Pressable
-                    onPress={() => handleSaveModalSrt(activeModalText, selectedItem.url)}
-                    style={[styles.modalBtn, styles.modalBtnOutline]}
-                  >
-                    <MaterialIcons name="save-alt" size={16} color={C.accentLime} />
-                    <Text style={[styles.modalBtnText, { color: C.accentLime }]}>Save .srt</Text>
-                  </Pressable>
-                )}
+                <Pressable
+                  onPress={() =>
+                    handleSaveModalFile(
+                      activeModalText,
+                      hasTimestamps ? detailFormat : 'plain',
+                      selectedItem.url
+                    )
+                  }
+                  style={[styles.modalBtn, styles.modalBtnOutline]}
+                >
+                  <MaterialIcons name="save-alt" size={16} color={C.accentLime} />
+                  <Text style={[styles.modalBtnText, { color: C.accentLime }]}>
+                    {hasTimestamps && detailFormat === 'srt' ? 'Save .srt' : 'Save .txt'}
+                  </Text>
+                </Pressable>
               </View>
             </View>
           </View>

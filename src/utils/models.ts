@@ -1,8 +1,19 @@
+import * as FileSystem from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
+
 export type SttEngineType = 'cactus';
 
 export interface LanguageOption {
   code: string;
   name: string;
+}
+
+export interface CustomModelEntry {
+  id: string;
+  name: string;
+  fileName: string;
+  filePath: string;
+  sizeBytes: number;
 }
 
 export interface SttModel {
@@ -16,6 +27,8 @@ export interface SttModel {
   bundled: boolean;
   requiresLanguage: boolean;
   supportedLanguages: LanguageOption[];
+  fileName?: string;
+  filePath?: string;
 }
 
 export const WHISTLE_LANGUAGES: LanguageOption[] = [
@@ -47,28 +60,79 @@ export const STT_MODELS: SttModel[] = [
 
 // ─── Display & lookup helpers ─────────────────────────────────────────────────
 
+export function formatBytesMb(bytes: number): string {
+  if (!bytes || bytes <= 0) return 'Custom';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function customEntryToSttModel(entry: CustomModelEntry): SttModel {
+  return {
+    id: entry.id,
+    engine: 'cactus',
+    name: `${entry.name} (Custom)`,
+    shortName: entry.name,
+    size: formatBytesMb(entry.sizeBytes),
+    description: `Imported Cactus model (${entry.fileName}). Select the language recommended by the model card on the Transcribe tab, or use Auto-detect.`,
+    metaTag: 'Custom .cact',
+    bundled: false,
+    requiresLanguage: false,
+    supportedLanguages: WHISTLE_LANGUAGES,
+    fileName: entry.fileName,
+    filePath: entry.filePath,
+  };
+}
+
+export function getAllModels(customModels: CustomModelEntry[] = []): SttModel[] {
+  return [...STT_MODELS, ...customModels.map(customEntryToSttModel)];
+}
+
 export function getModelById(id: string): SttModel | undefined {
   return STT_MODELS.find((m) => m.id === id);
 }
 
-export async function isModelDownloaded(modelId: string): Promise<boolean> {
-  return Boolean(getModelById(modelId)?.bundled);
+export function findModelById(
+  id: string,
+  customModels: CustomModelEntry[] = []
+): SttModel | undefined {
+  return getAllModels(customModels).find((m) => m.id === id);
 }
 
-export function modelShortName(id: string): string {
-  return getModelById(id)?.shortName ?? id;
+export async function isModelDownloaded(
+  modelId: string,
+  customModels: CustomModelEntry[] = []
+): Promise<boolean> {
+  const model = findModelById(modelId, customModels);
+  if (!model) return false;
+  if (model.bundled) return true;
+  if (Platform.OS === 'web') return true;
+  if (!model.filePath) return false;
+  try {
+    const uri = model.filePath.startsWith('file://') ? model.filePath : `file://${model.filePath}`;
+    const info = await FileSystem.getInfoAsync(uri);
+    return info.exists;
+  } catch {
+    return false;
+  }
 }
 
-export function modelDescription(id: string): string {
-  return getModelById(id)?.description ?? '';
+export function modelShortName(id: string, customModels: CustomModelEntry[] = []): string {
+  return findModelById(id, customModels)?.shortName ?? id;
 }
 
-export function modelMetaTag(id: string): string {
-  return getModelById(id)?.metaTag ?? '';
+export function modelDescription(id: string, customModels: CustomModelEntry[] = []): string {
+  return findModelById(id, customModels)?.description ?? '';
 }
 
-export function languageDisplayName(modelId: string, code: string): string {
-  const model = getModelById(modelId);
+export function modelMetaTag(id: string, customModels: CustomModelEntry[] = []): string {
+  return findModelById(id, customModels)?.metaTag ?? '';
+}
+
+export function languageDisplayName(
+  modelId: string,
+  code: string,
+  customModels: CustomModelEntry[] = []
+): string {
+  const model = findModelById(modelId, customModels);
   const found = model?.supportedLanguages.find((l) => l.code === code);
   if (found) return found.name;
   return code === 'auto' ? 'Auto-detect' : code.toUpperCase();

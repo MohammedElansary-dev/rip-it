@@ -7,7 +7,7 @@
 **Turn any video/audio link or local file into clean text — right on your Android phone.**  
 On-device AI transcription, free, and private (local files work 100% offline; internet is only used when fetching a link).
 
-![Version 2.1.0](https://img.shields.io/badge/Version-2.1.0-A3E635?style=flat-square&labelColor=0A0A0A)
+![Version 2.2.0](https://img.shields.io/badge/Version-2.2.0-A3E635?style=flat-square&labelColor=0A0A0A)
 ![Platform Android](https://img.shields.io/badge/Platform-Android-3DDC84?style=flat-square&labelColor=0A0A0A)
 ![Offline AI](https://img.shields.io/badge/Offline_AI-On_Device-00D4AA?style=flat-square&labelColor=0A0A0A)
 ![No Ads](https://img.shields.io/badge/No_Ads-Zero_Tracking-8B5CF6?style=flat-square&labelColor=0A0A0A)
@@ -47,6 +47,7 @@ Want to just use the app without building anything? Download the ready-to-instal
 - **Local Video & Audio Files** — Pick any video or audio file directly from your phone to transcribe it 100% offline using built-in FFmpeg and Whistle.
 - **Share From Any App** — Tap **Share → Rip IT** from your browser or media apps (or paste any link directly), powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md) with support for thousands of sites.
 - **Plain Text, SRT Subtitles & Timestamped Export** — Switch between clean **Plain** text, **SRT** subtitles (copy or save directly as `.srt`), or **Timed** `[MM:SS]` transcripts paired with the source link/file.
+- **Custom `.cact` Model Support** — Import any community fine-tuned Cactus `.cact` speech model in Settings and switch between models right on the Transcribe screen.
 - **7 Languages, Automatically Detected** — Understands **English, Spanish, French, German, Italian, Dutch, and Polish** automatically — or you can pick the language manually.
 - **One-Tap Send to AI Apps** — Instantly send any transcript to **ChatGPT, Claude, Gemini, Copilot, Perplexity, or NotebookLM** with your own custom prompt prefix or suffix (like *"Summarize this in 5 bullet points:"*).
 - **Works in the Background & Saves History** — Switch apps while a video processes and find up to 500 searchable transcripts saved privately on your phone.

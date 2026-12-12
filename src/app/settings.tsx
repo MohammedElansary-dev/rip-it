@@ -1,10 +1,18 @@
 import { clearHistory } from '@/db/db';
+import { transcriberService } from '@/services/transcriber';
 import { clearLogs, readLogs, writeLog } from '@/utils/logger';
-import { STT_MODELS, modelDescription, modelMetaTag, modelShortName } from '@/utils/models';
+import {
+  CustomModelEntry,
+  getAllModels,
+  modelDescription,
+  modelMetaTag,
+  modelShortName,
+} from '@/utils/models';
 import { AppSettings, getSettings, saveSettings } from '@/utils/settings';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -105,8 +113,10 @@ export default function SettingsScreen() {
     lastUsedModel: 'whistle',
     whistleLanguage: 'auto',
     quickSendApp: null,
+    customModels: [],
   });
   const [updatingScrapers, setUpdatingScrapers] = useState<boolean>(false);
+  const [importingModel, setImportingModel] = useState<boolean>(false);
   const [scraperStatus, setScraperStatus] = useState<string>('');
   const [infoModalVisible, setInfoModalVisible] = useState<boolean>(false);
   const [logsModalVisible, setLogsModalVisible] = useState<boolean>(false);
@@ -118,6 +128,12 @@ export default function SettingsScreen() {
     loadAppSettings();
   }, []);
 
+  useFocusEffect(
+    useCallback(() => {
+      loadAppSettings();
+    }, [])
+  );
+
   const loadAppSettings = async () => {
     const s = await getSettings();
     setSettings(s);
@@ -127,6 +143,71 @@ export default function SettingsScreen() {
     const updated = { ...settings, [key]: value };
     setSettings(updated);
     await saveSettings(updated);
+  };
+
+  const handleSelectModel = async (modelId: string) => {
+    await handleSaveSetting('lastUsedModel', modelId);
+  };
+
+  const handleImportCustomModel = async () => {
+    if (importingModel) return;
+    try {
+      setImportingModel(true);
+      await writeLog('User opened custom .cact model picker...', 'INFO');
+      const imported = await transcriberService.importCustomCactModel();
+      if (!imported) return;
+
+      const latest = await getSettings();
+      const updated: AppSettings = {
+        ...latest,
+        customModels: [...latest.customModels, imported],
+        lastUsedModel: imported.id,
+      };
+      setSettings(updated);
+      await saveSettings(updated);
+      await writeLog(`Imported and selected custom model: ${imported.name} (${imported.fileName})`, 'INFO');
+      Alert.alert(
+        'Model Imported',
+        `"${imported.name}" is now selected.\n\nTip: If this model requires a specific language tag, select it under Language on the Transcribe tab.`
+      );
+    } catch (error: any) {
+      await writeLog(`Custom model import failed: ${error?.message}`, 'ERROR');
+      Alert.alert('Import Failed', error?.message || 'Could not load the selected .cact file.');
+    } finally {
+      setImportingModel(false);
+    }
+  };
+
+  const handleDeleteCustomModel = (entry: CustomModelEntry) => {
+    Alert.alert(
+      'Remove Custom Model',
+      `Delete "${entry.name}" (${entry.fileName}) from app storage?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await transcriberService.deleteCustomModelFile(entry.filePath);
+              const latest = await getSettings();
+              const remaining = latest.customModels.filter((m) => m.id !== entry.id);
+              const nextModel = latest.lastUsedModel === entry.id ? 'whistle' : latest.lastUsedModel;
+              const updated: AppSettings = {
+                ...latest,
+                customModels: remaining,
+                lastUsedModel: nextModel,
+              };
+              setSettings(updated);
+              await saveSettings(updated);
+              await writeLog(`Removed custom model: ${entry.name}`, 'INFO');
+            } catch (error: any) {
+              Alert.alert('Delete Failed', error?.message || 'Failed to delete custom model.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleClearHistory = () => {
@@ -224,27 +305,86 @@ export default function SettingsScreen() {
 
         {/* Model Cards */}
         <View style={styles.modelGrid}>
-          {STT_MODELS.map(model => (
-            <View key={model.id} style={[styles.modelCard, styles.modelCardInstalled, styles.modelCardHighlighted]}>
-              <View style={styles.modelCardHeader}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.modelCardName, styles.modelCardNameHighlighted]}>
-                    {modelShortName(model.id)}{' '}
-                    <Text style={styles.modelCardMeta}>({model.size} · {modelMetaTag(model.id)})</Text>
-                  </Text>
-                  <Text style={styles.modelCardDesc}>{modelDescription(model.id)}</Text>
-                </View>
-                <MaterialIcons name="check-circle" size={20} color={C.accentLime} />
-              </View>
+          {getAllModels(settings.customModels).map(model => {
+            const isSelected = settings.lastUsedModel === model.id;
+            const customEntry = model.bundled
+              ? undefined
+              : settings.customModels.find(c => c.id === model.id);
 
-              <View style={styles.modelCardFooter}>
-                <View style={styles.installedBadge}>
-                  <Text style={styles.installedBadgeText}>BUILT-IN</Text>
+            return (
+              <Pressable
+                key={model.id}
+                onPress={() => handleSelectModel(model.id)}
+                style={[
+                  styles.modelCard,
+                  styles.modelCardInstalled,
+                  isSelected && styles.modelCardHighlighted,
+                ]}
+              >
+                <View style={styles.modelCardHeader}>
+                  <View style={{ flex: 1, marginRight: 10 }}>
+                    <Text style={[styles.modelCardName, isSelected && styles.modelCardNameHighlighted]}>
+                      {modelShortName(model.id, settings.customModels)}{' '}
+                      <Text style={styles.modelCardMeta}>
+                        ({model.size} · {modelMetaTag(model.id, settings.customModels)})
+                      </Text>
+                    </Text>
+                    <Text style={styles.modelCardDesc}>
+                      {modelDescription(model.id, settings.customModels)}
+                    </Text>
+                  </View>
+                  <MaterialIcons
+                    name={isSelected ? 'check-circle' : 'radio-button-unchecked'}
+                    size={20}
+                    color={isSelected ? C.accentLime : C.muted}
+                  />
                 </View>
-              </View>
-            </View>
-          ))}
+
+                <View style={styles.modelCardFooter}>
+                  <View style={styles.installedBadge}>
+                    <Text style={styles.installedBadgeText}>
+                      {model.bundled ? 'BUILT-IN' : 'CUSTOM'}
+                    </Text>
+                  </View>
+                  {customEntry && (
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCustomModel(customEntry);
+                      }}
+                      style={styles.deleteModelBtn}
+                    >
+                      <Text style={styles.deleteModelBtnText}>DELETE</Text>
+                    </Pressable>
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
         </View>
+
+        {/* Import Custom .cact Model */}
+        <Pressable
+          onPress={handleImportCustomModel}
+          disabled={importingModel}
+          style={styles.promptsBtn}
+        >
+          <View style={styles.promptsBtnLeft}>
+            <MaterialIcons name="upload-file" size={16} color={C.accentLime} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.promptsBtnTitle}>
+                {importingModel ? 'Validating & Importing Model…' : 'Import Custom .cact Model'}
+              </Text>
+              <Text style={styles.promptsBtnSub}>
+                Load a fine-tuned Cactus .cact file from storage
+              </Text>
+            </View>
+          </View>
+          {importingModel
+            ? <ActivityIndicator size="small" color={C.accentLime} />
+            : <MaterialIcons name="chevron-right" size={18} color={C.muted} />
+          }
+        </Pressable>
 
         {/* ── Output Formatting ──────────────────────────────────────── */}
         <View style={styles.sectionHeader}>
@@ -464,7 +604,7 @@ export default function SettingsScreen() {
             {/* App identity */}
             <View style={styles.infoSection}>
               <Text style={styles.infoAppName}>Rip IT</Text>
-              <Text style={styles.infoVersion}>Version 2.1.0 · Open Source (GPLv3)</Text>
+              <Text style={styles.infoVersion}>Version 2.2.0 · Open Source (GPLv3)</Text>
               <Text style={styles.infoTagline}>Offline speech-to-text. No cloud, no ads, no tracking.</Text>
             </View>
 
@@ -602,6 +742,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6, paddingVertical: 2,
   },
   installedBadgeText: { fontSize: 8, fontWeight: '700', color: C.accentLime, letterSpacing: 1 },
+  deleteModelBtn: {
+    borderWidth: 1, borderColor: C.error,
+    paddingHorizontal: 8, paddingVertical: 2,
+  },
+  deleteModelBtnText: { fontSize: 8, fontWeight: '700', color: C.error, letterSpacing: 1 },
 
   // Custom Prompts button
   promptsBtn: {
