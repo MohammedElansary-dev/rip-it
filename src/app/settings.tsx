@@ -168,7 +168,7 @@ export default function SettingsScreen() {
       await writeLog(`Imported and selected custom model: ${imported.name} (${imported.fileName})`, 'INFO');
       Alert.alert(
         'Model Imported',
-        `"${imported.name}" is now selected.\n\nTip: If this model is fine-tuned under a specific language tag (like English for Hinglish), pick that language on the Transcribe tab.`
+        `"${imported.name}" is now selected.\n\nTip: If this model requires a specific language tag, select it under Language on the Transcribe tab.`
       );
     } catch (error: any) {
       await writeLog(`Custom model import failed: ${error?.message}`, 'ERROR');

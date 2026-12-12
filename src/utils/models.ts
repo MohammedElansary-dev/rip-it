@@ -72,7 +72,7 @@ export function customEntryToSttModel(entry: CustomModelEntry): SttModel {
     name: `${entry.name} (Custom)`,
     shortName: entry.name,
     size: formatBytesMb(entry.sizeBytes),
-    description: `Imported Cactus model (${entry.fileName}). Choose English (en) in Language for Hinglish / fine-tuned English models unless the model card states otherwise.`,
+    description: `Imported Cactus model (${entry.fileName}). Select the language recommended by the model card on the Transcribe tab, or use Auto-detect.`,
     metaTag: 'Custom .cact',
     bundled: false,
     requiresLanguage: false,
