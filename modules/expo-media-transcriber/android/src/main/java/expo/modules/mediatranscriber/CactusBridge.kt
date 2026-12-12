@@ -9,13 +9,14 @@ import java.nio.ByteOrder
 
 object CactusBridge {
     private const val BUNDLED_ASSET_PATH = "models/whistle.cact"
+    private const val BUNDLED_SOURCE = "asset:models/whistle.cact"
 
     init {
         System.loadLibrary("ripit_cactus")
     }
 
     @Volatile
-    private var isLoaded = false
+    private var loadedSource: String? = null
     private val loadLock = Any()
 
     private external fun nativeLoad(cactBytes: ByteArray, threads: Int): String?
@@ -23,28 +24,51 @@ object CactusBridge {
     private external fun nativeReset()
 
     /**
-     * Loads the bundled whistle.cact model into the Cactus runtime if not already loaded.
+     * Loads the bundled whistle.cact model into the Cactus runtime if not already active.
      */
     fun ensureLoaded(context: Context) {
-        if (isLoaded) return
+        if (loadedSource == BUNDLED_SOURCE) return
         synchronized(loadLock) {
-            if (isLoaded) return
+            if (loadedSource == BUNDLED_SOURCE) return
             val modelBytes = context.assets.open(BUNDLED_ASSET_PATH).use { it.readBytes() }
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
             val error = nativeLoad(modelBytes, threads)
             if (error != null) {
                 throw IllegalStateException("Failed to load Whistle model: $error")
             }
-            isLoaded = true
+            loadedSource = BUNDLED_SOURCE
             LogWriter.log(context, "[Cactus] Loaded bundled whistle.cact (${modelBytes.size} bytes, threads=$threads)")
         }
     }
 
     /**
-     * Transcribes a 16 kHz PCM WAV file (<=30s) using Whistle and returns the recognized text.
+     * Loads a user-imported `.cact` model file into the Cactus runtime if not already active.
+     */
+    fun ensureLoadedFromFile(context: Context, filePath: String) {
+        val file = File(filePath)
+        if (!file.exists() || file.length() <= 0L) {
+            throw IllegalArgumentException("Custom model file not found or empty: $filePath")
+        }
+        val key = "file:${file.absolutePath}"
+        if (loadedSource == key) return
+        synchronized(loadLock) {
+            if (loadedSource == key) return
+            val modelBytes = file.readBytes()
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+            val error = nativeLoad(modelBytes, threads)
+            if (error != null) {
+                throw IllegalStateException("Failed to load custom model ${file.name}: $error")
+            }
+            loadedSource = key
+            LogWriter.log(context, "[Cactus] Loaded custom model ${file.name} (${modelBytes.size} bytes, threads=$threads)")
+        }
+    }
+
+    /**
+     * Transcribes a 16 kHz PCM WAV file (<=30s) using the currently loaded Cactus model.
      */
     fun transcribeWav(context: Context, wavPath: String, language: String?): String {
-        ensureLoaded(context)
+        if (loadedSource == null) ensureLoaded(context)
         val pcm = readWavAsMono16kFloat(File(wavPath))
         if (pcm.isEmpty()) {
             return ""
@@ -55,11 +79,11 @@ object CactusBridge {
     }
 
     /**
-     * Transcribes a 16 kHz PCM WAV file (<=30s) using Whistle with word-level timestamps enabled
-     * and returns the raw JSON payload ({"text": "...", "words": [{"word": "...", "start": 0.0, "end": 0.0}]}).
+     * Transcribes a 16 kHz PCM WAV file (<=30s) using the currently loaded Cactus model with word-level
+     * timestamps enabled and returns the raw JSON payload.
      */
     fun transcribeWavDetailed(context: Context, wavPath: String, language: String?): String {
-        ensureLoaded(context)
+        if (loadedSource == null) ensureLoaded(context)
         val pcm = readWavAsMono16kFloat(File(wavPath))
         if (pcm.isEmpty()) {
             return """{"text":"","words":[]}"""
@@ -70,7 +94,7 @@ object CactusBridge {
 
     fun release() {
         synchronized(loadLock) {
-            if (isLoaded) {
+            if (loadedSource != null) {
                 nativeReset()
             }
         }

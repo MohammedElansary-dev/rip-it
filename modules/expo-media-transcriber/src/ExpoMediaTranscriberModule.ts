@@ -6,6 +6,14 @@ export interface PickedLocalMedia {
   size: number;
 }
 
+export interface ImportedCustomModel {
+  id: string;
+  name: string;
+  fileName: string;
+  filePath: string;
+  sizeBytes: number;
+}
+
 declare class ExpoMediaTranscriberModule extends NativeModule {
   pickLocalMedia(): Promise<PickedLocalMedia | null>;
   startLocalTranscription(uri: string, displayName: string): void;
@@ -17,6 +25,9 @@ declare class ExpoMediaTranscriberModule extends NativeModule {
   autoUpdateYtDlpIfDue(): Promise<string>;
   sendTextToApp(packageName: string, text: string): Promise<string>;
   cactusInitBundled(): Promise<boolean>;
+  cactusInitFromFile(filePath: string): Promise<boolean>;
+  importCustomCactModel(): Promise<ImportedCustomModel | null>;
+  deleteCustomModelFile(filePath: string): Promise<boolean>;
   cactusTranscribeWav(wavPath: string, language?: string | null): Promise<string>;
   cactusTranscribeWavDetailed(wavPath: string, language?: string | null): Promise<string>;
   cactusRelease(): Promise<void>;

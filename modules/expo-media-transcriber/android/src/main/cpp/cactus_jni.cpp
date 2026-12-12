@@ -40,28 +40,28 @@ Java_expo_modules_mediatranscriber_CactusBridge_nativeLoad(
 
     std::lock_guard<std::mutex> lock(g_cactus_mutex);
 
-    g_model_buffer.resize(static_cast<size_t>(len));
+    std::vector<unsigned char> nextBuffer(static_cast<size_t>(len));
     env->GetByteArrayRegion(
         cactBytes,
         0,
         len,
-        reinterpret_cast<jbyte*>(g_model_buffer.data())
+        reinterpret_cast<jbyte*>(nextBuffer.data())
     );
 
     if (env->ExceptionCheck()) {
-        g_model_buffer.clear();
         return env->NewStringUTF("Failed to copy model bytes from JVM");
     }
 
     int rc = cactus_load(
-        g_model_buffer.data(),
-        static_cast<unsigned long long>(g_model_buffer.size())
+        nextBuffer.data(),
+        static_cast<unsigned long long>(nextBuffer.size())
     );
     if (rc < 0) {
         const char* err = cactus_last_error();
-        g_model_buffer.clear();
         return env->NewStringUTF(err && err[0] ? err : "cactus_load failed");
     }
+
+    g_model_buffer = std::move(nextBuffer);
 
     if (threads > 0) {
         cactus_set_threads(static_cast<int>(threads));

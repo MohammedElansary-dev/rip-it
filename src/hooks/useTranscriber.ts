@@ -2,7 +2,7 @@ import { addTranscription } from '@/db/db';
 import { initEngine, transcribeChunkDetailed } from '@/services/sttEngine';
 import { transcriberService } from '@/services/transcriber';
 import { writeLog } from '@/utils/logger';
-import { getModelById, isModelDownloaded } from '@/utils/models';
+import { findModelById, isModelDownloaded } from '@/utils/models';
 import { getSettings } from '@/utils/settings';
 import { offsetWords, TranscriptWord } from '@/utils/subtitles';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -52,6 +52,7 @@ export function useTranscriber(): UseTranscriberReturn {
 
   const cancelledRef = useRef<boolean>(false);
   const lastModelIdRef = useRef<string>('whistle');
+  const lastModelDisplayRef = useRef<string>('whistle');
   const lastLanguageRef = useRef<string>('auto');
   // Synchronous lock — flips to true before any await so rapid double-taps
   // are blocked even before React has re-rendered with the new status.
@@ -95,27 +96,32 @@ export function useTranscriber(): UseTranscriberReturn {
     setError('');
     resetState();
 
-    const model = getModelById(modelId);
+    const currentSettings = await getSettings();
+    const model = findModelById(modelId, currentSettings.customModels);
     const resolvedLang =
       language || (model?.requiresLanguage ? 'en' : 'auto');
 
     await writeLog(
-      `Transcription requested for "${sourceIdentifier}" using model: "${modelId}" (lang=${resolvedLang})`,
+      `Transcription requested for "${sourceIdentifier}" using model: "${model?.shortName ?? modelId}" (lang=${resolvedLang})`,
       'INFO'
     );
 
     try {
       if (Platform.OS !== 'web') {
-        const downloaded = await isModelDownloaded(modelId);
+        const downloaded = await isModelDownloaded(modelId, currentSettings.customModels);
         if (!downloaded) {
           throw new Error(
-            `Model "${model?.shortName ?? modelId}" is not downloaded. Please download it in Settings.`
+            `Model "${model?.shortName ?? modelId}" file is missing. Please re-import it in Settings.`
           );
         }
 
         await initEngine(modelId, resolvedLang);
         lastModelIdRef.current = modelId;
+        lastModelDisplayRef.current = model?.bundled ? modelId : (model?.shortName ?? modelId);
         lastLanguageRef.current = resolvedLang;
+      } else {
+        lastModelIdRef.current = modelId;
+        lastModelDisplayRef.current = model?.bundled ? modelId : (model?.shortName ?? modelId);
       }
 
       if (cancelledRef.current) {
@@ -264,7 +270,7 @@ export function useTranscriber(): UseTranscriberReturn {
         setTranscribedText(rawText);
         setStatus('finished');
 
-        await addTranscription(currentUrl, rawText, lastModelIdRef.current, wordsJson);
+        await addTranscription(currentUrl, rawText, lastModelDisplayRef.current, wordsJson);
         transcriberService.showFinishedNotification(rawText);
       } catch (err: any) {
         await writeLog(`Transcription inference error: ${err.message}`, 'ERROR');

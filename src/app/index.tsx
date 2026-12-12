@@ -2,11 +2,18 @@ import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { useTranscriber } from '@/hooks/useTranscriber';
 import { PickedLocalMedia, transcriberService } from '@/services/transcriber';
 import { writeLog } from '@/utils/logger';
-import { getModelById, languageDisplayName, modelShortName } from '@/utils/models';
+import {
+  CustomModelEntry,
+  findModelById,
+  getAllModels,
+  languageDisplayName,
+  modelShortName,
+} from '@/utils/models';
 import { getSettings, saveSettings } from '@/utils/settings';
 import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, saveSrtFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
+import { useFocusEffect } from 'expo-router';
 import { useShareIntentContext } from 'expo-share-intent';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -44,7 +51,9 @@ export default function TranscribeScreen() {
   const [sourceMode, setSourceMode] = useState<'url' | 'local'>('url');
   const [url, setUrl] = useState('');
   const [pickedFile, setPickedFile] = useState<PickedLocalMedia | null>(null);
-  const selectedModelId = 'whistle';
+  const [selectedModelId, setSelectedModelId] = useState('whistle');
+  const [customModels, setCustomModels] = useState<CustomModelEntry[]>([]);
+  const [modelSelectorVisible, setModelSelectorVisible] = useState(false);
   const [whistleLanguage, setWhistleLanguage] = useState('auto');
   const [languageSelectorVisible, setLanguageSelectorVisible] = useState(false);
   const [forceIdle, setForceIdle] = useState(false);
@@ -52,14 +61,18 @@ export default function TranscribeScreen() {
   const [promptPrefix, setPromptPrefix] = useState('');
   const [promptSuffix, setPromptSuffix] = useState('');
 
-  // ── Restore saved Whistle language & formatting prompts on mount ──────────
-  useEffect(() => {
-    getSettings().then((s) => {
-      setWhistleLanguage(s.whistleLanguage || 'auto');
-      setPromptPrefix(s.prefix || '');
-      setPromptSuffix(s.suffix || '');
-    });
-  }, []);
+  // ── Restore saved model, custom models, language & formatting prompts on focus ──
+  useFocusEffect(
+    useCallback(() => {
+      getSettings().then((s) => {
+        setCustomModels(s.customModels || []);
+        setSelectedModelId(s.lastUsedModel || 'whistle');
+        setWhistleLanguage(s.whistleLanguage || 'auto');
+        setPromptPrefix(s.prefix || '');
+        setPromptSuffix(s.suffix || '');
+      });
+    }, [])
+  );
 
   // ── In-app toast ──────────────────────────────────────────────────────────
   const [toast, setToast] = useState<{ message: string; icon: 'check-circle' | 'content-copy' } | null>(null);
@@ -96,13 +109,20 @@ export default function TranscribeScreen() {
 
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
 
-  // ── Persist language choice ───────────────────────────────────────────────
+  // ── Persist model & language choice ───────────────────────────────────────
+  const selectModel = useCallback(async (modelId: string) => {
+    setSelectedModelId(modelId);
+    const s = await getSettings();
+    await saveSettings({ ...s, lastUsedModel: modelId });
+    setModelSelectorVisible(false);
+  }, []);
+
   const selectLanguage = useCallback(async (langCode: string) => {
     setWhistleLanguage(langCode);
     const s = await getSettings();
     await saveSettings({ ...s, lastUsedModel: selectedModelId, whistleLanguage: langCode });
     setLanguageSelectorVisible(false);
-  }, []);
+  }, [selectedModelId]);
 
   useEffect(() => {
     if (hasShareIntent && shareIntent) {
@@ -199,8 +219,8 @@ export default function TranscribeScreen() {
     }
   };
 
-  const getActiveModel = () => getModelById(selectedModelId);
-  const shortName = (id: string) => modelShortName(id);
+  const getActiveModel = () => findModelById(selectedModelId, customModels);
+  const shortName = (id: string) => modelShortName(id, customModels);
   const activeLanguageCode = whistleLanguage;
 
   // ── Quick Send shortcut ───────────────────────────────────────────────────
@@ -566,13 +586,15 @@ export default function TranscribeScreen() {
         {/* Model Card */}
         <View style={s.card}>
           <Text style={s.fieldLabel}>AI MODEL</Text>
-          <View style={s.modelTrigger}>
+          <Pressable onPress={() => setModelSelectorVisible(true)} style={s.modelTrigger}>
             <View style={s.modelTriggerLeft}>
               <MaterialIcons name="memory" size={14} color={C.accentLime} />
-              <Text style={s.modelTriggerText}>{getActiveModel()?.name ?? 'Whistle (Fast · Built-in)'}</Text>
+              <Text style={s.modelTriggerText} numberOfLines={1}>
+                {getActiveModel()?.name ?? 'Whistle (Fast · Built-in)'}
+              </Text>
             </View>
-            <MaterialIcons name="check-circle" size={16} color={C.accentLime} />
-          </View>
+            <MaterialIcons name="expand-more" size={18} color={C.secondary} />
+          </Pressable>
 
           {/* Language Selector */}
           <Text style={[s.fieldLabel, { marginTop: 2 }]}>LANGUAGE</Text>
@@ -580,7 +602,7 @@ export default function TranscribeScreen() {
             <View style={s.modelTriggerLeft}>
               <MaterialIcons name="translate" size={14} color={C.accentLime} />
               <Text style={s.modelTriggerText}>
-                {languageDisplayName(selectedModelId, activeLanguageCode)}
+                {languageDisplayName(selectedModelId, activeLanguageCode, customModels)}
               </Text>
             </View>
             <MaterialIcons name="expand-more" size={18} color={C.secondary} />
@@ -590,7 +612,7 @@ export default function TranscribeScreen() {
           <View style={s.estimateRow}>
             <Text style={s.estimateLabel}>STATUS</Text>
             <Text style={[s.estimateValue, { color: C.accentLime }]}>
-              Built-in · Ready
+              {getActiveModel()?.bundled ? 'Built-in · Ready' : 'Custom .cact · Ready'}
             </Text>
           </View>
         </View>
@@ -604,6 +626,44 @@ export default function TranscribeScreen() {
           <Text style={s.transcribeBtnText}>Transcribe</Text>
         </Pressable>
       </ScrollView>
+
+      {/* Model Selector Modal */}
+      <Modal visible={modelSelectorVisible} transparent animationType="fade" onRequestClose={() => setModelSelectorVisible(false)}>
+        <Pressable style={s.modalOverlay} onPress={() => setModelSelectorVisible(false)}>
+          <View style={s.modalBox}>
+            <Text style={s.modalTitle}>SELECT AI MODEL</Text>
+            <ScrollView
+              style={s.modalScroll}
+              showsVerticalScrollIndicator={true}
+              keyboardShouldPersistTaps="handled"
+            >
+              {getAllModels(customModels).map(model => {
+                const selected = selectedModelId === model.id;
+                return (
+                  <Pressable
+                    key={model.id}
+                    onPress={() => selectModel(model.id)}
+                    style={[s.modalItem, selected && s.modalItemSelected]}
+                  >
+                    <View style={{ flex: 1, marginRight: 10 }}>
+                      <Text style={[s.modalItemName, selected && { color: C.accentLime }]}>
+                        {model.name}
+                      </Text>
+                      <Text style={s.modalItemMeta}>{model.size} · {model.metaTag}</Text>
+                    </View>
+                    {selected && <MaterialIcons name="check" size={16} color={C.accentLime} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+            {customModels.length === 0 && (
+              <Text style={s.modalHint}>
+                Tip: Import custom .cact models in Settings → AI Model.
+              </Text>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
 
       {/* Language Selector Modal */}
       <Modal visible={languageSelectorVisible} transparent animationType="fade" onRequestClose={() => setLanguageSelectorVisible(false)}>
@@ -764,6 +824,7 @@ const s = StyleSheet.create({
   modalItemSelected: { borderColor: C.accentLime },
   modalItemName: { fontSize: 13, fontWeight: '600', color: C.primary },
   modalItemMeta: { fontSize: 10, color: C.secondary, marginTop: 2 },
+  modalHint: { fontSize: 11, color: C.muted, marginTop: 6 },
 
   // ── Toast ──
   toast: {

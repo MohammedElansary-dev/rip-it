@@ -6,8 +6,11 @@ import { Platform } from 'react-native';
 // developed and iterated in a browser without a device.
 // ---------------------------------------------------------------------------
 
-import ExpoMediaTranscriber, { PickedLocalMedia } from '../../modules/expo-media-transcriber/src/ExpoMediaTranscriberModule';
-export type { PickedLocalMedia };
+import ExpoMediaTranscriber, {
+  ImportedCustomModel,
+  PickedLocalMedia,
+} from '../../modules/expo-media-transcriber/src/ExpoMediaTranscriberModule';
+export type { ImportedCustomModel, PickedLocalMedia };
 
 // ------------------------------------------------------------------
 // Mock event emitter for web — simulates the native module lifecycle
@@ -111,6 +114,15 @@ export const transcriberService =
         updateYtDlp: async (): Promise<string> => 'DONE',
         autoUpdateYtDlpIfDue: async (): Promise<string> => 'NOT_DUE',
         cactusInitBundled: async (): Promise<boolean> => true,
+        cactusInitFromFile: async (_filePath: string): Promise<boolean> => true,
+        importCustomCactModel: async (): Promise<ImportedCustomModel | null> => ({
+          id: `custom_${Date.now()}`,
+          name: 'whistle-hinglish',
+          fileName: 'whistle-hinglish.cact',
+          filePath: 'mock://whistle-hinglish.cact',
+          sizeBytes: 30_720_000,
+        }),
+        deleteCustomModelFile: async (_filePath: string): Promise<boolean> => true,
         cactusTranscribeWav: async (_wavPath: string, _language?: string | null): Promise<string> => '',
         cactusTranscribeWavDetailed: async (_wavPath: string, _language?: string | null): Promise<string> =>
           '{"text":"","words":[]}',
@@ -131,6 +143,10 @@ export const transcriberService =
         updateYtDlp: () => ExpoMediaTranscriber.updateYtDlp(),
         autoUpdateYtDlpIfDue: () => ExpoMediaTranscriber.autoUpdateYtDlpIfDue(),
         cactusInitBundled: () => ExpoMediaTranscriber.cactusInitBundled(),
+        cactusInitFromFile: (filePath: string) => ExpoMediaTranscriber.cactusInitFromFile(filePath),
+        importCustomCactModel: () => ExpoMediaTranscriber.importCustomCactModel(),
+        deleteCustomModelFile: (filePath: string) =>
+          ExpoMediaTranscriber.deleteCustomModelFile(filePath),
         cactusTranscribeWav: (wavPath: string, language?: string | null) =>
           ExpoMediaTranscriber.cactusTranscribeWav(wavPath, language ?? null),
         cactusTranscribeWavDetailed: (wavPath: string, language?: string | null) =>
