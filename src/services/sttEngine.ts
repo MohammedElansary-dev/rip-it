@@ -1,6 +1,7 @@
 import { transcriberService } from '@/services/transcriber';
 import { writeLog } from '@/utils/logger';
 import { getModelById } from '@/utils/models';
+import { parseCactusJson, TranscriptWord } from '@/utils/subtitles';
 import { Platform } from 'react-native';
 
 let activeModelId: string | null = null;
@@ -61,28 +62,53 @@ export async function initEngine(modelId: string, language: string): Promise<voi
   throw new Error(`Unsupported engine "${model.engine}"`);
 }
 
+function resolveChunkCall(wavPath: string) {
+  if (!activeModelId) {
+    throw new Error('STT engine is not initialized.');
+  }
+  const model = getModelById(activeModelId);
+  if (!model) {
+    throw new Error(`Unknown active model "${activeModelId}".`);
+  }
+  return {
+    model,
+    cleanPath: wavPath.replace(/^file:\/\//, ''),
+    lang: activeLanguage && activeLanguage !== 'auto' ? activeLanguage : null,
+  };
+}
+
 /**
  * Transcribes a single <=25s 16 kHz mono PCM WAV chunk using Cactus Whistle.
  */
 export async function transcribeChunk(wavPath: string): Promise<string> {
   if (Platform.OS === 'web') return '';
-  if (!activeModelId) {
-    throw new Error('STT engine is not initialized.');
-  }
-
-  const model = getModelById(activeModelId);
-  if (!model) {
-    throw new Error(`Unknown active model "${activeModelId}".`);
-  }
-
-  const cleanPath = wavPath.replace(/^file:\/\//, '');
+  const { model, cleanPath, lang } = resolveChunkCall(wavPath);
 
   if (model.engine === 'cactus') {
-    const text = await transcriberService.cactusTranscribeWav(
-      cleanPath,
-      activeLanguage && activeLanguage !== 'auto' ? activeLanguage : null
-    );
+    const text = await transcriberService.cactusTranscribeWav(cleanPath, lang);
     return text.trim();
+  }
+
+  throw new Error(`Unsupported engine "${model.engine}"`);
+}
+
+/**
+ * Transcribes a single <=25s 16 kHz mono PCM WAV chunk and returns both text and word timestamps.
+ */
+export async function transcribeChunkDetailed(
+  wavPath: string
+): Promise<{ text: string; words: TranscriptWord[] }> {
+  if (Platform.OS === 'web') return { text: '', words: [] };
+  const { model, cleanPath, lang } = resolveChunkCall(wavPath);
+
+  if (model.engine === 'cactus') {
+    const rawJson = await transcriberService.cactusTranscribeWavDetailed(cleanPath, lang);
+    const parsed = parseCactusJson(rawJson);
+    if (parsed.text || parsed.words.length > 0) {
+      return parsed;
+    }
+    const fallbackText = await transcribeChunk(wavPath);
+    return { text: fallbackText, words: [] };
   }
 
   throw new Error(`Unsupported engine "${model.engine}"`);

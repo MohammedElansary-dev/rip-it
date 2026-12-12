@@ -356,6 +356,23 @@ class ExpoMediaTranscriberModule : Module() {
       return@AsyncFunction null
     }
 
+    AsyncFunction("cactusTranscribeWavDetailed") { wavPath: String, language: String?, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "React context is null", null)
+        return@AsyncFunction null
+      }
+      CoroutineScope(Dispatchers.IO).launch {
+        try {
+          val rawJson = CactusBridge.transcribeWavDetailed(context.applicationContext, wavPath, language)
+          promise.resolve(rawJson)
+        } catch (e: Throwable) {
+          LogWriter.log(context, "[Cactus] cactusTranscribeWavDetailed failed: ${e.message}", "ERROR")
+          promise.reject("ERR_CACTUS_TRANSCRIBE", e.message, e)
+        }
+      }
+      return@AsyncFunction null
+    }
+
     AsyncFunction("cactusRelease") { promise: Promise ->
       try {
         CactusBridge.release()

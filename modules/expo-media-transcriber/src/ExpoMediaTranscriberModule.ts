@@ -10,6 +10,7 @@ declare class ExpoMediaTranscriberModule extends NativeModule {
   sendTextToApp(packageName: string, text: string): Promise<string>;
   cactusInitBundled(): Promise<boolean>;
   cactusTranscribeWav(wavPath: string, language?: string | null): Promise<string>;
+  cactusTranscribeWavDetailed(wavPath: string, language?: string | null): Promise<string>;
   cactusRelease(): Promise<void>;
   splitWavToChunks(wavPath: string, chunkSeconds: number): Promise<string[]>;
 }

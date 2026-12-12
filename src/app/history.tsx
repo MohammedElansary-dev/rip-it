@@ -1,5 +1,7 @@
+import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { clearHistory, getDb, getTranscriptions, Transcription } from '@/db/db';
 import { AppSettings, getSettings } from '@/utils/settings';
+import { ExportFormat, formatAsSrt, formatAsTimed, parseStoredWords, saveSrtFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
@@ -9,6 +11,7 @@ import {
     FlatList,
     Image,
     Modal,
+    Platform,
     Pressable,
     ScrollView,
     Share,
@@ -39,7 +42,9 @@ export default function HistoryScreen() {
   const [transcriptions, setTranscriptions] = useState<Transcription[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedItem, setSelectedItem] = useState<Transcription | null>(null);
+  const [detailFormat, setDetailFormat] = useState<ExportFormat>('plain');
   const [prefix, setPrefix] = useState('');
+  const [suffix, setSuffix] = useState('');
 
   const loadHistory = async () => {
     try {
@@ -52,7 +57,10 @@ export default function HistoryScreen() {
 
   useFocusEffect(useCallback(() => {
     loadHistory();
-    getSettings().then((s: AppSettings) => setPrefix(s.prefix ?? ''));
+    getSettings().then((s: AppSettings) => {
+      setPrefix(s.prefix ?? '');
+      setSuffix(s.suffix ?? '');
+    });
   }, []));
 
   const handleClearAll = () => {
@@ -116,6 +124,17 @@ export default function HistoryScreen() {
     try { await Share.share({ message: text }); } catch (e) { console.error(e); }
   };
 
+  const handleSaveModalSrt = async (srtText: string, url?: string) => {
+    try {
+      const result = await saveSrtFile(srtText, url);
+      if (result === 'saved') {
+        Alert.alert('Saved', 'Subtitles saved as .srt file.');
+      }
+    } catch (e: any) {
+      Alert.alert('Save Failed', e?.message || 'Could not save .srt file.');
+    }
+  };
+
   const getSourceInfo = (url: string) => {
     const lower = url.toLowerCase();
     if (lower.includes('youtube.com') || lower.includes('youtu.be'))
@@ -175,7 +194,7 @@ export default function HistoryScreen() {
     const source = getSourceInfo(item.url);
     const preview = getPreviewText(item.text);
     return (
-      <Pressable onPress={() => setSelectedItem(item)} style={styles.historyCard}>
+      <Pressable onPress={() => { setDetailFormat('plain'); setSelectedItem(item); }} style={styles.historyCard}>
         {/* Header: icon + source + model | date + delete */}
         <View style={styles.cardHeader}>
           <View style={styles.cardSourceRow}>
@@ -262,7 +281,17 @@ export default function HistoryScreen() {
       />
 
       {/* Detail Modal */}
-      {selectedItem && (
+      {selectedItem && (() => {
+        const selectedWords = parseStoredWords(selectedItem.words_json);
+        const hasTimestamps = selectedWords.length > 0;
+        const activeModalText =
+          detailFormat === 'srt' && hasTimestamps
+            ? formatAsSrt(selectedWords)
+            : detailFormat === 'timed' && hasTimestamps
+              ? formatAsTimed(selectedWords, selectedItem.url, prefix, suffix)
+              : selectedItem.text;
+
+        return (
         <Modal
           visible
           animationType="slide"
@@ -300,31 +329,55 @@ export default function HistoryScreen() {
                   {formatDate(selectedItem.timestamp)} · Model: {selectedItem.model_used}
                 </Text>
 
+                {hasTimestamps && (
+                  <View style={{ marginTop: 14 }}>
+                    <FormatSwitcher value={detailFormat} onChange={setDetailFormat} />
+                  </View>
+                )}
+
                 <Text style={styles.modalMetaLabel}>TRANSCRIPT</Text>
-                <Text style={styles.modalText} selectable>{selectedItem.text}</Text>
+                <Text
+                  style={[
+                    styles.modalText,
+                    detailFormat === 'srt' && hasTimestamps && styles.modalTextMono,
+                  ]}
+                  selectable
+                >
+                  {activeModalText}
+                </Text>
               </ScrollView>
 
               {/* Modal Footer */}
               <View style={styles.modalFooter}>
                 <Pressable
-                  onPress={() => handleCopyText(selectedItem.text)}
+                  onPress={() => handleCopyText(activeModalText)}
                   style={[styles.modalBtn, styles.modalBtnLime]}
                 >
                   <MaterialIcons name="content-copy" size={16} color={C.accentLimeOnBg} />
                   <Text style={[styles.modalBtnText, { color: C.accentLimeOnBg }]}>Copy</Text>
                 </Pressable>
                 <Pressable
-                  onPress={() => handleShareText(selectedItem.text)}
+                  onPress={() => handleShareText(activeModalText)}
                   style={[styles.modalBtn, styles.modalBtnOutline]}
                 >
                   <MaterialIcons name="share" size={16} color={C.primary} />
                   <Text style={styles.modalBtnText}>Share</Text>
                 </Pressable>
+                {detailFormat === 'srt' && hasTimestamps && (
+                  <Pressable
+                    onPress={() => handleSaveModalSrt(activeModalText, selectedItem.url)}
+                    style={[styles.modalBtn, styles.modalBtnOutline]}
+                  >
+                    <MaterialIcons name="save-alt" size={16} color={C.accentLime} />
+                    <Text style={[styles.modalBtnText, { color: C.accentLime }]}>Save .srt</Text>
+                  </Pressable>
+                )}
               </View>
             </View>
           </View>
         </Modal>
-      )}
+        );
+      })()}
     </SafeAreaView>
   );
 }
@@ -401,6 +454,11 @@ const styles = StyleSheet.create({
   modalUrlRow: { flexDirection: 'row', alignItems: 'center' },
   modalMeta: { fontSize: 12, color: C.secondary },
   modalText: { fontSize: 14, color: C.onSurface, lineHeight: 22, marginBottom: 30 },
+  modalTextMono: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    lineHeight: 19,
+  },
   modalFooter: {
     flexDirection: 'row', padding: 16, gap: 10,
     borderTopWidth: 1, borderTopColor: C.outline,

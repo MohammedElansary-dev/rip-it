@@ -22,6 +22,9 @@ class ExpoMediaTranscriberModule extends NativeModule<{}> {
   async cactusTranscribeWav(_wavPath: string, _language?: string | null): Promise<string> {
     return '';
   }
+  async cactusTranscribeWavDetailed(_wavPath: string, _language?: string | null): Promise<string> {
+    return '{"text":"","words":[]}';
+  }
   async cactusRelease(): Promise<void> {}
   async splitWavToChunks(wavPath: string, _chunkSeconds: number): Promise<string[]> {
     return [wavPath];

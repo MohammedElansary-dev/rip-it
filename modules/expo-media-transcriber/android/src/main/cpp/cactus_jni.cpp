@@ -109,9 +109,9 @@ Java_expo_modules_mediatranscriber_CactusBridge_nativeTranscribe(
         return nullptr;
     }
 
-    // Match Cactus python wrapper: 4096 bytes per second of audio, minimum 64 KB.
+    // Allow plenty of headroom for word-level timestamp JSON (~8 KB/s, minimum 128 KB).
     size_t seconds = static_cast<size_t>(numSamples) / 16000 + 2;
-    size_t outCapacity = std::max<size_t>(65536, seconds * 4096);
+    size_t outCapacity = std::max<size_t>(131072, seconds * 8192);
     std::vector<char> outBuf(outCapacity, 0);
 
     int rc = cactus_transcribe(

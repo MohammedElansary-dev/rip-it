@@ -1,7 +1,9 @@
+import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { useTranscriber } from '@/hooks/useTranscriber';
 import { writeLog } from '@/utils/logger';
 import { getModelById, languageDisplayName, modelShortName } from '@/utils/models';
 import { getSettings, saveSettings } from '@/utils/settings';
+import { ExportFormat, formatAsSrt, formatAsTimed, saveSrtFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useShareIntentContext } from 'expo-share-intent';
@@ -10,6 +12,7 @@ import {
     Alert,
     Image,
     Modal,
+    Platform,
     Pressable,
     ScrollView,
     Share,
@@ -42,11 +45,16 @@ export default function TranscribeScreen() {
   const [whistleLanguage, setWhistleLanguage] = useState('auto');
   const [languageSelectorVisible, setLanguageSelectorVisible] = useState(false);
   const [forceIdle, setForceIdle] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('plain');
+  const [promptPrefix, setPromptPrefix] = useState('');
+  const [promptSuffix, setPromptSuffix] = useState('');
 
-  // ── Restore saved Whistle language on mount ───────────────────────────────
+  // ── Restore saved Whistle language & formatting prompts on mount ──────────
   useEffect(() => {
     getSettings().then((s) => {
       setWhistleLanguage(s.whistleLanguage || 'auto');
+      setPromptPrefix(s.prefix || '');
+      setPromptSuffix(s.suffix || '');
     });
   }, []);
 
@@ -62,14 +70,25 @@ export default function TranscribeScreen() {
   const {
     status,
     isTranscribing,
+    currentUrl,
     downloadProgress,
     downloadEta,
     transcriptionProgress,
     transcribedText,
+    transcribedWords,
     error,
     startTranscription,
     stopTranscription,
   } = useTranscriber();
+
+  useEffect(() => {
+    if (status === 'finished') {
+      getSettings().then((s) => {
+        setPromptPrefix(s.prefix || '');
+        setPromptSuffix(s.suffix || '');
+      });
+    }
+  }, [status]);
 
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
 
@@ -99,22 +118,50 @@ export default function TranscribeScreen() {
     }
   }, [hasShareIntent, shareIntent]);
 
+  const hasTimestamps = transcribedWords.length > 0;
+  const activeOutputText =
+    exportFormat === 'srt' && hasTimestamps
+      ? formatAsSrt(transcribedWords)
+      : exportFormat === 'timed' && hasTimestamps
+        ? formatAsTimed(transcribedWords, currentUrl || url, promptPrefix, promptSuffix)
+        : transcribedText;
+
   const handleTranscribe = async () => {
     if (!url.trim()) { Alert.alert('Empty URL', 'Please paste a valid media link first.'); return; }
     await writeLog(`User tapped transcribe: "${url.trim()}"`, 'INFO');
+    setExportFormat('plain');
     await startTranscription(url.trim(), selectedModelId, whistleLanguage);
     setForceIdle(false);
   };
 
   const handleCopy = async () => {
-    if (transcribedText) {
-      await Clipboard.setStringAsync(transcribedText);
-      showToast('Copied to clipboard', 'content-copy');
+    if (activeOutputText) {
+      await Clipboard.setStringAsync(activeOutputText);
+      const label =
+        exportFormat === 'srt'
+          ? 'SRT copied to clipboard'
+          : exportFormat === 'timed'
+            ? 'Timestamped text copied'
+            : 'Copied to clipboard';
+      showToast(label, 'content-copy');
     }
   };
 
   const handleShare = async () => {
-    if (transcribedText) { try { await Share.share({ message: transcribedText }); } catch (e) { console.error(e); } }
+    if (activeOutputText) { try { await Share.share({ message: activeOutputText }); } catch (e) { console.error(e); } }
+  };
+
+  const handleSaveSrt = async () => {
+    if (!hasTimestamps) return;
+    try {
+      const srtContent = formatAsSrt(transcribedWords);
+      const result = await saveSrtFile(srtContent, currentUrl || url);
+      if (result === 'saved') {
+        showToast('Saved .srt file', 'check-circle');
+      }
+    } catch (e: any) {
+      Alert.alert('Save Failed', e?.message || 'Could not save .srt file.');
+    }
   };
 
   const getActiveModel = () => getModelById(selectedModelId);
@@ -147,7 +194,7 @@ export default function TranscribeScreen() {
   };
 
   const handleQuickSend = async () => {
-    if (!transcribedText) return;
+    if (!activeOutputText) return;
     if (!quickSendApp) {
       setAppPickerVisible(true);
       return;
@@ -156,7 +203,7 @@ export default function TranscribeScreen() {
       // Use the native module — it calls startActivity with setPackage() directly,
       // bypassing Android 11+ package visibility restrictions that block Linking intent URIs
       const ExpoMediaTranscriber = (await import('../../modules/expo-media-transcriber/src/ExpoMediaTranscriberModule')).default;
-      const result = await ExpoMediaTranscriber.sendTextToApp(quickSendApp.packageName, transcribedText);
+      const result = await ExpoMediaTranscriber.sendTextToApp(quickSendApp.packageName, activeOutputText);
       if (result === 'not_installed') {
         Alert.alert(
           `${quickSendApp.label} Not Available`,
@@ -169,7 +216,7 @@ export default function TranscribeScreen() {
       }
     } catch (e) {
       // Native call failed — fall back to share sheet
-      await Share.share({ message: transcribedText });
+      await Share.share({ message: activeOutputText });
     }
   };
 
@@ -260,6 +307,28 @@ export default function TranscribeScreen() {
               </View>
             )}
 
+            {/* Format Switcher & Preview — shown when finished */}
+            {status === 'finished' && !isRunning && (
+              <View style={{ gap: 8 }}>
+                {hasTimestamps && (
+                  <FormatSwitcher value={exportFormat} onChange={setExportFormat} />
+                )}
+                <View style={s.previewBox}>
+                  <ScrollView style={s.previewScroll} nestedScrollEnabled showsVerticalScrollIndicator>
+                    <Text
+                      selectable
+                      style={[
+                        s.previewText,
+                        exportFormat === 'srt' && s.previewMono,
+                      ]}
+                    >
+                      {activeOutputText}
+                    </Text>
+                  </ScrollView>
+                </View>
+              </View>
+            )}
+
             {/* Actions */}
             <View style={s.actionRow}>
               {isRunning ? (
@@ -281,13 +350,21 @@ export default function TranscribeScreen() {
                       </Pressable>
                     </>
                   )}
-                  <Pressable onPress={() => { setUrl(''); setForceIdle(true); }} style={[s.btn, s.btnOutline, { flex: 1 }]}>
+                  <Pressable onPress={() => { setUrl(''); setExportFormat('plain'); setForceIdle(true); }} style={[s.btn, s.btnOutline, { flex: 1 }]}>
                     <MaterialIcons name="add" size={16} color={C.secondary} />
                     <Text style={[s.btnText, { color: C.secondary }]}>New</Text>
                   </Pressable>
                 </>
               )}
             </View>
+
+            {/* Save .srt button — only shown in SRT mode */}
+            {status === 'finished' && !isRunning && exportFormat === 'srt' && hasTimestamps && (
+              <Pressable onPress={handleSaveSrt} style={s.quickSendBtn}>
+                <MaterialIcons name="save-alt" size={14} color={C.accentLime} />
+                <Text style={s.quickSendBtnText}>Save .srt File</Text>
+              </Pressable>
+            )}
 
             {/* Quick Send shortcut — only shown when finished */}
             {status === 'finished' && !isRunning && (
@@ -543,6 +620,20 @@ const s = StyleSheet.create({
   metaRow: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.outline, paddingTop: 10, gap: 24 },
   metaLabel: { fontSize: 9, color: C.secondary, letterSpacing: 0.8 },
   metaValue: { fontSize: 12, fontWeight: '500', color: C.primary },
+
+  previewBox: {
+    backgroundColor: C.surface,
+    borderWidth: 1,
+    borderColor: C.outline,
+    padding: 10,
+  },
+  previewScroll: { maxHeight: 180 },
+  previewText: { fontSize: 13, color: C.onSurface, lineHeight: 20 },
+  previewMono: {
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    fontSize: 12,
+    lineHeight: 18,
+  },
 
   actionRow: { flexDirection: 'row', gap: 8 },
   btn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingVertical: 10, gap: 6 },

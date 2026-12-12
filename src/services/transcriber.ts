@@ -60,10 +60,28 @@ async function mockStartTranscription(url: string): Promise<void> {
 
   // On web there is no local STT runtime — return a mock subtitle result so the
   // hook takes the fast "subtitleText" branch and never tries to init an engine.
+  // Also attach sample word timestamps so PLAIN / SRT / TIMED modes can be previewed on web.
   webEmitter.emit('onDownloadComplete', {
     audioFilePath: null,
     subtitleText:
       '[Web mock] This is a simulated transcript. Paste any URL and press Transcribe to see the full UI flow. On a real Android device, Whistle runs locally and produces the actual transcript.',
+    mockWords: [
+      { word: '[Web', start: 0.1, end: 0.45 },
+      { word: 'mock]', start: 0.46, end: 0.85 },
+      { word: 'This', start: 0.9, end: 1.15 },
+      { word: 'is', start: 1.16, end: 1.32 },
+      { word: 'a', start: 1.33, end: 1.45 },
+      { word: 'simulated', start: 1.46, end: 2.1 },
+      { word: 'transcript.', start: 2.12, end: 2.95 },
+      { word: 'On', start: 3.8, end: 4.0 },
+      { word: 'a', start: 4.02, end: 4.12 },
+      { word: 'real', start: 4.15, end: 4.48 },
+      { word: 'Android', start: 4.5, end: 5.05 },
+      { word: 'device,', start: 5.06, end: 5.5 },
+      { word: 'Whistle', start: 5.55, end: 6.0 },
+      { word: 'runs', start: 6.02, end: 6.35 },
+      { word: 'locally.', start: 6.38, end: 7.05 },
+    ],
   });
 }
 
@@ -86,6 +104,8 @@ export const transcriberService =
         autoUpdateYtDlpIfDue: async (): Promise<string> => 'NOT_DUE',
         cactusInitBundled: async (): Promise<boolean> => true,
         cactusTranscribeWav: async (_wavPath: string, _language?: string | null): Promise<string> => '',
+        cactusTranscribeWavDetailed: async (_wavPath: string, _language?: string | null): Promise<string> =>
+          '{"text":"","words":[]}',
         cactusRelease: async (): Promise<void> => {},
         splitWavToChunks: async (wavPath: string, _chunkSeconds: number): Promise<string[]> => [wavPath],
         addListener: webEmitter.addListener.bind(webEmitter),
@@ -102,6 +122,8 @@ export const transcriberService =
         cactusInitBundled: () => ExpoMediaTranscriber.cactusInitBundled(),
         cactusTranscribeWav: (wavPath: string, language?: string | null) =>
           ExpoMediaTranscriber.cactusTranscribeWav(wavPath, language ?? null),
+        cactusTranscribeWavDetailed: (wavPath: string, language?: string | null) =>
+          ExpoMediaTranscriber.cactusTranscribeWavDetailed(wavPath, language ?? null),
         cactusRelease: () => ExpoMediaTranscriber.cactusRelease(),
         splitWavToChunks: (wavPath: string, chunkSeconds: number) =>
           ExpoMediaTranscriber.splitWavToChunks(wavPath, chunkSeconds),
