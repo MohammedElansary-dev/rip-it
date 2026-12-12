@@ -1,9 +1,10 @@
 import { addTranscription } from '@/db/db';
-import { initEngine, transcribeChunk } from '@/services/sttEngine';
+import { initEngine, transcribeChunkDetailed } from '@/services/sttEngine';
 import { transcriberService } from '@/services/transcriber';
 import { writeLog } from '@/utils/logger';
 import { getModelById, isModelDownloaded } from '@/utils/models';
 import { getSettings } from '@/utils/settings';
+import { offsetWords, TranscriptWord } from '@/utils/subtitles';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
@@ -25,8 +26,15 @@ export interface UseTranscriberReturn {
   downloadEta: string;
   transcriptionProgress: number;
   transcribedText: string;
+  transcribedWords: TranscriptWord[];
   error: string;
   startTranscription: (url: string, modelId: string, language?: string) => Promise<void>;
+  startLocalTranscription: (
+    uri: string,
+    displayName: string,
+    modelId: string,
+    language?: string
+  ) => Promise<void>;
   stopTranscription: () => Promise<void>;
 }
 
@@ -39,6 +47,7 @@ export function useTranscriber(): UseTranscriberReturn {
   const [downloadEta, setDownloadEta] = useState<string>('');
   const [transcriptionProgress, setTranscriptionProgress] = useState<number>(0);
   const [transcribedText, setTranscribedText] = useState<string>('');
+  const [transcribedWords, setTranscribedWords] = useState<TranscriptWord[]>([]);
   const [error, setError] = useState<string>('');
 
   const cancelledRef = useRef<boolean>(false);
@@ -69,14 +78,20 @@ export function useTranscriber(): UseTranscriberReturn {
     }
   };
 
-  const startTranscription = async (url: string, modelId: string, language?: string) => {
+  const beginJob = async (
+    sourceIdentifier: string,
+    modelId: string,
+    language: string | undefined,
+    launchNative: () => void
+  ) => {
     if (isTranscribing || isStartingRef.current) return;
     isStartingRef.current = true;
     cancelledRef.current = false;
 
     setStatus('initializing');
-    setCurrentUrl(url);
+    setCurrentUrl(sourceIdentifier);
     setTranscribedText('');
+    setTranscribedWords([]);
     setError('');
     resetState();
 
@@ -85,7 +100,7 @@ export function useTranscriber(): UseTranscriberReturn {
       language || (model?.requiresLanguage ? 'en' : 'auto');
 
     await writeLog(
-      `startTranscription requested for URL: "${url}" using model: "${modelId}" (lang=${resolvedLang})`,
+      `Transcription requested for "${sourceIdentifier}" using model: "${modelId}" (lang=${resolvedLang})`,
       'INFO'
     );
 
@@ -109,8 +124,7 @@ export function useTranscriber(): UseTranscriberReturn {
       }
 
       setStatus('downloading');
-      await writeLog('Calling native module startTranscription...', 'INFO');
-      transcriberService.startTranscription(url);
+      launchNative();
     } catch (err: any) {
       await writeLog(`startTranscription error: ${err.message}`, 'ERROR');
       setError(err.message || 'Failed to start transcription');
@@ -118,6 +132,25 @@ export function useTranscriber(): UseTranscriberReturn {
     } finally {
       isStartingRef.current = false;
     }
+  };
+
+  const startTranscription = async (url: string, modelId: string, language?: string) => {
+    await beginJob(url, modelId, language, () => {
+      writeLog('Calling native module startTranscription...', 'INFO');
+      transcriberService.startTranscription(url);
+    });
+  };
+
+  const startLocalTranscription = async (
+    uri: string,
+    displayName: string,
+    modelId: string,
+    language?: string
+  ) => {
+    await beginJob(`local://${displayName}`, modelId, language, () => {
+      writeLog(`Calling native module startLocalTranscription for "${displayName}"...`, 'INFO');
+      transcriberService.startLocalTranscription(uri, displayName);
+    });
   };
 
   useEffect(() => {
@@ -158,16 +191,20 @@ export function useTranscriber(): UseTranscriberReturn {
 
         const settings = await getSettings();
 
-        // Case A: Subtitles extracted directly
+        // Case A: Subtitles extracted directly (or web mock)
         if (subtitleText) {
           await writeLog('Processing extracted subtitles...', 'INFO');
           let finalResult = subtitleText.trim();
           if (settings.prefix) finalResult = `${settings.prefix}\n\n${finalResult}`;
           if (settings.suffix) finalResult = `${finalResult}\n\n${settings.suffix}`;
 
+          const mockWords: TranscriptWord[] = Array.isArray(event.mockWords) ? event.mockWords : [];
+          const wordsJson = mockWords.length > 0 ? JSON.stringify(mockWords) : null;
+
+          setTranscribedWords(mockWords);
           setTranscribedText(finalResult);
           setStatus('finished');
-          await addTranscription(currentUrl, finalResult, 'Subtitles');
+          await addTranscription(currentUrl, finalResult, 'Subtitles', wordsJson);
           transcriberService.showFinishedNotification(finalResult);
           return;
         }
@@ -187,6 +224,7 @@ export function useTranscriber(): UseTranscriberReturn {
         );
 
         const parts: string[] = [];
+        const allWords: TranscriptWord[] = [];
         for (let i = 0; i < chunkPaths.length; i++) {
           if (cancelledRef.current) {
             await writeLog('Transcription cancelled between chunks', 'INFO');
@@ -194,9 +232,12 @@ export function useTranscriber(): UseTranscriberReturn {
             return;
           }
 
-          const piece = await transcribeChunk(chunkPaths[i]);
-          if (piece) {
-            parts.push(piece);
+          const piece = await transcribeChunkDetailed(chunkPaths[i]);
+          if (piece.text) {
+            parts.push(piece.text);
+          }
+          if (piece.words.length > 0) {
+            allWords.push(...offsetWords(piece.words, i * CHUNK_SECONDS));
           }
 
           const progress = Math.round(((i + 1) / chunkPaths.length) * 100);
@@ -210,14 +251,20 @@ export function useTranscriber(): UseTranscriberReturn {
         }
 
         let rawText = parts.join(' ').replace(/\s+/g, ' ').trim();
-        await writeLog(`Local STT finished. Text size: ${rawText.length} chars`, 'INFO');
+        await writeLog(
+          `Local STT finished. Text size: ${rawText.length} chars, timed words: ${allWords.length}`,
+          'INFO'
+        );
         if (settings.prefix) rawText = `${settings.prefix}\n\n${rawText}`;
         if (settings.suffix) rawText = `${rawText}\n\n${settings.suffix}`;
 
+        const wordsJson = allWords.length > 0 ? JSON.stringify(allWords) : null;
+
+        setTranscribedWords(allWords);
         setTranscribedText(rawText);
         setStatus('finished');
 
-        await addTranscription(currentUrl, rawText, lastModelIdRef.current);
+        await addTranscription(currentUrl, rawText, lastModelIdRef.current, wordsJson);
         transcriberService.showFinishedNotification(rawText);
       } catch (err: any) {
         await writeLog(`Transcription inference error: ${err.message}`, 'ERROR');
@@ -252,8 +299,10 @@ export function useTranscriber(): UseTranscriberReturn {
     downloadEta,
     transcriptionProgress,
     transcribedText,
+    transcribedWords,
     error,
     startTranscription,
+    startLocalTranscription,
     stopTranscription,
   };
 }

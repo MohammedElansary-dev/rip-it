@@ -1,7 +1,10 @@
 package expo.modules.mediatranscriber
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
@@ -144,6 +147,38 @@ object YtDlpUpdateScheduler {
 }
 
 class ExpoMediaTranscriberModule : Module() {
+  private var pendingFilePickPromise: Promise? = null
+
+  companion object {
+    private const val PICK_MEDIA_REQUEST_CODE = 42091
+  }
+
+  private fun registerServiceListener() {
+    MediaTranscriberService.serviceListener = object : MediaTranscriberService.ServiceListener {
+      override fun onDownloadProgress(progress: Float, eta: String) {
+        sendEvent("onDownloadProgress", mapOf(
+          "progress" to progress,
+          "eta" to eta
+        ))
+      }
+
+      override fun onDownloadComplete(audioFilePath: String?, subtitleText: String?) {
+        sendEvent("onDownloadComplete", mapOf(
+          "audioFilePath" to audioFilePath,
+          "subtitleText" to subtitleText
+        ))
+      }
+
+      override fun onError(error: String) {
+        sendEvent("onError", mapOf("error" to error))
+      }
+
+      override fun onCancelled() {
+        sendEvent("onCancelled")
+      }
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("ExpoMediaTranscriber")
 
@@ -154,36 +189,110 @@ class ExpoMediaTranscriberModule : Module() {
       YoutubeDLInitializer.init(context)
     }
 
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != PICK_MEDIA_REQUEST_CODE) return@OnActivityResult
+      val promise = pendingFilePickPromise ?: return@OnActivityResult
+      pendingFilePickPromise = null
+
+      val uri = payload.data?.data
+      if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+        promise.resolve(null)
+        return@OnActivityResult
+      }
+
+      val context = appContext.reactContext
+      var displayName = uri.lastPathSegment ?: "media_file"
+      var fileSize = 0L
+
+      if (context != null) {
+        try {
+          context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null
+          )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+              val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+              val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+              if (nameIdx >= 0) {
+                cursor.getString(nameIdx)?.let { if (it.isNotBlank()) displayName = it }
+              }
+              if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                fileSize = cursor.getLong(sizeIdx)
+              }
+            }
+          }
+        } catch (e: Exception) {
+          Log.w("ExpoMediaTranscriber", "Could not query file metadata: ${e.message}")
+        }
+      }
+
+      promise.resolve(
+        mapOf(
+          "uri" to uri.toString(),
+          "name" to displayName,
+          "size" to fileSize
+        )
+      )
+    }
+
+    AsyncFunction("pickLocalMedia") { promise: Promise ->
+      val activity = appContext.currentActivity ?: run {
+        promise.reject("ERR_NO_ACTIVITY", "Current activity is null", null)
+        return@AsyncFunction null
+      }
+
+      pendingFilePickPromise?.reject("ERR_CANCELLED", "File picker replaced by a new request", null)
+      pendingFilePickPromise = promise
+
+      val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = "*/*"
+        putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("audio/*", "video/*"))
+      }
+
+      activity.runOnUiThread {
+        try {
+          activity.startActivityForResult(intent, PICK_MEDIA_REQUEST_CODE)
+        } catch (e: Exception) {
+          pendingFilePickPromise = null
+          promise.reject("ERR_PICKER_FAILED", e.message ?: "Failed to open file picker", e)
+        }
+      }
+      return@AsyncFunction null
+    }
+
+    Function("startLocalTranscription") { uriString: String, displayName: String ->
+      val context = appContext.reactContext ?: return@Function null
+
+      YoutubeDLInitializer.init(context)
+      LogWriter.log(context, "startLocalTranscription requested for: $displayName")
+      registerServiceListener()
+
+      val intent = Intent(context, MediaTranscriberService::class.java).apply {
+        action = MediaTranscriberService.ACTION_START_LOCAL
+        data = Uri.parse(uriString)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        putExtra(MediaTranscriberService.EXTRA_LOCAL_URI, uriString)
+        putExtra(MediaTranscriberService.EXTRA_DISPLAY_NAME, displayName)
+      }
+
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        context.startForegroundService(intent)
+      } else {
+        context.startService(intent)
+      }
+      return@Function null
+    }
+
     Function("startTranscription") { url: String ->
       val context = appContext.reactContext ?: return@Function null
       
       YoutubeDLInitializer.init(context)
       LogWriter.log(context, "startTranscription requested for URL: $url")
-      
-      // Register listeners to forward service events back to JavaScript
-      MediaTranscriberService.serviceListener = object : MediaTranscriberService.ServiceListener {
-        override fun onDownloadProgress(progress: Float, eta: String) {
-          sendEvent("onDownloadProgress", mapOf(
-            "progress" to progress,
-            "eta" to eta
-          ))
-        }
-
-        override fun onDownloadComplete(audioFilePath: String?, subtitleText: String?) {
-          sendEvent("onDownloadComplete", mapOf(
-            "audioFilePath" to audioFilePath,
-            "subtitleText" to subtitleText
-          ))
-        }
-
-        override fun onError(error: String) {
-          sendEvent("onError", mapOf("error" to error))
-        }
-
-        override fun onCancelled() {
-          sendEvent("onCancelled")
-        }
-      }
+      registerServiceListener()
 
       val intent = Intent(context, MediaTranscriberService::class.java).apply {
         action = MediaTranscriberService.ACTION_START
@@ -350,6 +459,23 @@ class ExpoMediaTranscriberModule : Module() {
           promise.resolve(text)
         } catch (e: Throwable) {
           LogWriter.log(context, "[Cactus] cactusTranscribeWav failed: ${e.message}", "ERROR")
+          promise.reject("ERR_CACTUS_TRANSCRIBE", e.message, e)
+        }
+      }
+      return@AsyncFunction null
+    }
+
+    AsyncFunction("cactusTranscribeWavDetailed") { wavPath: String, language: String?, promise: Promise ->
+      val context = appContext.reactContext ?: run {
+        promise.reject("ERR_NO_CONTEXT", "React context is null", null)
+        return@AsyncFunction null
+      }
+      CoroutineScope(Dispatchers.IO).launch {
+        try {
+          val rawJson = CactusBridge.transcribeWavDetailed(context.applicationContext, wavPath, language)
+          promise.resolve(rawJson)
+        } catch (e: Throwable) {
+          LogWriter.log(context, "[Cactus] cactusTranscribeWavDetailed failed: ${e.message}", "ERROR")
           promise.reject("ERR_CACTUS_TRANSCRIBE", e.message, e)
         }
       }

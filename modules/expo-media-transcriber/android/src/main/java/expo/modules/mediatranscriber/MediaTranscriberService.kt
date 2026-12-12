@@ -5,15 +5,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import kotlinx.coroutines.*
+import java.io.BufferedReader
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MediaTranscriberService : Service() {
@@ -21,6 +26,8 @@ class MediaTranscriberService : Service() {
     private val binder = LocalBinder()
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val isRunning = AtomicBoolean(false)
+    @Volatile
+    private var activeFfmpegProcess: Process? = null
 
     companion object {
         private const val TAG = "MediaTranscriberService"
@@ -30,12 +37,15 @@ class MediaTranscriberService : Service() {
 
         // Actions
         const val ACTION_START = "expo.modules.mediatranscriber.START"
+        const val ACTION_START_LOCAL = "expo.modules.mediatranscriber.START_LOCAL"
         const val ACTION_STOP = "expo.modules.mediatranscriber.STOP"
         const val ACTION_COPY = "expo.modules.mediatranscriber.COPY"
         const val ACTION_SHARE = "expo.modules.mediatranscriber.SHARE"
 
         // Extra keys
         const val EXTRA_URL = "extra_url"
+        const val EXTRA_LOCAL_URI = "extra_local_uri"
+        const val EXTRA_DISPLAY_NAME = "extra_display_name"
         const val EXTRA_TEXT = "extra_text"
 
         // Global listener for the module to receive service events
@@ -71,6 +81,15 @@ class MediaTranscriberService : Service() {
                 val url = intent.getStringExtra(EXTRA_URL)
                 if (url != null) {
                     startJob(url)
+                } else {
+                    stopSelf()
+                }
+            }
+            ACTION_START_LOCAL -> {
+                val uriString = intent.getStringExtra(EXTRA_LOCAL_URI) ?: intent.data?.toString()
+                val displayName = intent.getStringExtra(EXTRA_DISPLAY_NAME) ?: "Local media"
+                if (uriString != null) {
+                    startLocalJob(uriString, displayName)
                 } else {
                     stopSelf()
                 }
@@ -232,8 +251,134 @@ class MediaTranscriberService : Service() {
         }
     }
 
+    private fun startLocalJob(uriString: String, displayName: String) {
+        if (!isRunning.compareAndSet(false, true)) {
+            LogWriter.log(this, "Service job is already running, ignoring duplicate local start request", "WARN")
+            return
+        }
+
+        LogWriter.log(this, "Starting local media extraction job: $displayName")
+        val initialNotification = buildNotification("Processing Local File", displayName, -2)
+        startForeground(NOTIFICATION_ID, initialNotification)
+
+        serviceScope.launch {
+            val tempInputFile = File(cacheDir, "temp_local_in_${System.currentTimeMillis()}.tmp")
+            val tempWavFile = File(cacheDir, "temp_transcription_${System.currentTimeMillis()}.wav")
+            try {
+                FFmpeg.getInstance().init(applicationContext)
+
+                val uri = Uri.parse(uriString)
+                updateNotification("Reading Local File", displayName, 15)
+                serviceListener?.onDownloadProgress(15f, "")
+
+                val inputStream = contentResolver.openInputStream(uri)
+                    ?: throw Exception("Could not open selected file.")
+                inputStream.use { input ->
+                    FileOutputStream(tempInputFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            if (!isActive) throw CancellationException("Cancelled during file read")
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+
+                if (!isActive) throw CancellationException("Cancelled before FFmpeg")
+                if (!tempInputFile.exists() || tempInputFile.length() == 0L) {
+                    throw Exception("Selected file is empty or unreadable.")
+                }
+
+                val ffmpegBin = File(applicationInfo.nativeLibraryDir, "libffmpeg.so")
+                if (!ffmpegBin.exists()) {
+                    throw Exception("Bundled FFmpeg binary was not found.")
+                }
+                val baseDir = File(noBackupFilesDir, "youtubedl-android/packages")
+                val ldLibraryPath = listOf(
+                    File(baseDir, "ffmpeg/usr/lib").absolutePath,
+                    File(baseDir, "python/usr/lib").absolutePath
+                ).joinToString(":")
+
+                updateNotification("Extracting Audio", displayName, 55)
+                serviceListener?.onDownloadProgress(55f, "")
+
+                val pb = ProcessBuilder(
+                    ffmpegBin.absolutePath,
+                    "-y",
+                    "-i", tempInputFile.absolutePath,
+                    "-vn",
+                    "-ar", "16000",
+                    "-ac", "1",
+                    "-c:a", "pcm_s16le",
+                    tempWavFile.absolutePath
+                ).apply {
+                    redirectErrorStream(true)
+                    environment()["LD_LIBRARY_PATH"] = ldLibraryPath
+                }
+
+                val process = pb.start()
+                activeFfmpegProcess = process
+
+                val tailLines = ArrayDeque<String>(25)
+                BufferedReader(InputStreamReader(process.inputStream)).use { reader ->
+                    while (true) {
+                        val line = reader.readLine() ?: break
+                        if (tailLines.size >= 25) tailLines.removeFirst()
+                        tailLines.addLast(line)
+                    }
+                }
+
+                val exitCode = process.waitFor()
+                if (!isActive) throw CancellationException("Cancelled during audio extraction")
+
+                if (exitCode != 0 || !tempWavFile.exists() || tempWavFile.length() == 0L) {
+                    val ffmpegTail = tailLines.joinToString("\n")
+                    LogWriter.log(this@MediaTranscriberService, "[LocalFFmpeg] exit=$exitCode\n$ffmpegTail", "ERROR")
+                    if (ffmpegTail.contains("does not contain any stream", ignoreCase = true) ||
+                        ffmpegTail.contains("Output file #0 does not contain", ignoreCase = true)
+                    ) {
+                        throw Exception("This file does not contain an audio track.")
+                    }
+                    throw Exception("Failed to extract audio from the selected file (FFmpeg exit $exitCode).")
+                }
+
+                LogWriter.log(
+                    this@MediaTranscriberService,
+                    "[LocalFFmpeg] ✅ Extracted ${tempWavFile.length()} bytes to ${tempWavFile.absolutePath}"
+                )
+                serviceListener?.onDownloadProgress(100f, "")
+                updateNotification("Inference Ready", "Starting local transcription...", -2)
+                serviceListener?.onDownloadComplete(tempWavFile.absolutePath, null)
+            } catch (e: CancellationException) {
+                LogWriter.log(this@MediaTranscriberService, "Local extraction job was cancelled.")
+                tempWavFile.delete()
+                serviceListener?.onCancelled()
+                stopForeground(true)
+                stopSelf()
+            } catch (e: Exception) {
+                LogWriter.log(this@MediaTranscriberService, "Local job failed: ${e.message}", "ERROR")
+                tempWavFile.delete()
+                serviceListener?.onError(e.message ?: "Failed to process local media file")
+                stopForeground(true)
+                stopSelf()
+            } finally {
+                try {
+                    activeFfmpegProcess?.destroy()
+                } catch (_: Exception) {}
+                activeFfmpegProcess = null
+                tempInputFile.delete()
+                isRunning.set(false)
+            }
+        }
+    }
+
     private fun cancelJob() {
         LogWriter.log(this, "cancelJob requested")
+        try {
+            activeFfmpegProcess?.destroy()
+        } catch (_: Exception) {}
+        activeFfmpegProcess = null
         serviceScope.coroutineContext.cancelChildren()
         serviceListener?.onCancelled()
         stopForeground(true)

@@ -54,6 +54,20 @@ object CactusBridge {
         return JSONObject(jsonResult).optString("text", "").trim()
     }
 
+    /**
+     * Transcribes a 16 kHz PCM WAV file (<=30s) using Whistle with word-level timestamps enabled
+     * and returns the raw JSON payload ({"text": "...", "words": [{"word": "...", "start": 0.0, "end": 0.0}]}).
+     */
+    fun transcribeWavDetailed(context: Context, wavPath: String, language: String?): String {
+        ensureLoaded(context)
+        val pcm = readWavAsMono16kFloat(File(wavPath))
+        if (pcm.isEmpty()) {
+            return """{"text":"","words":[]}"""
+        }
+        val langArg = language?.trim()?.takeIf { it.isNotEmpty() && it != "auto" }
+        return nativeTranscribe(pcm, langArg, 1)
+    }
+
     fun release() {
         synchronized(loadLock) {
             if (isLoaded) {

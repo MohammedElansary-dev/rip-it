@@ -464,7 +464,7 @@ export default function SettingsScreen() {
             {/* App identity */}
             <View style={styles.infoSection}>
               <Text style={styles.infoAppName}>Rip IT</Text>
-              <Text style={styles.infoVersion}>Version 2.0.0 · Open Source (GPLv3)</Text>
+              <Text style={styles.infoVersion}>Version 2.1.0 · Open Source (GPLv3)</Text>
               <Text style={styles.infoTagline}>Offline speech-to-text. No cloud, no ads, no tracking.</Text>
             </View>
 

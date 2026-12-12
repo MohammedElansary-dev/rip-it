@@ -3,6 +3,10 @@ import { registerWebModule, NativeModule } from 'expo';
 // Web stub — all methods are no-ops. The real implementation is handled by
 // src/services/transcriber.ts which provides a full mock for web dev mode.
 class ExpoMediaTranscriberModule extends NativeModule<{}> {
+  async pickLocalMedia(): Promise<{ uri: string; name: string; size: number } | null> {
+    return null;
+  }
+  startLocalTranscription(_uri: string, _displayName: string): void {}
   startTranscription(_url: string): void {}
   stopTranscription(): void {}
   updateTranscriptionProgress(_progress: number): void {}
@@ -21,6 +25,9 @@ class ExpoMediaTranscriberModule extends NativeModule<{}> {
   }
   async cactusTranscribeWav(_wavPath: string, _language?: string | null): Promise<string> {
     return '';
+  }
+  async cactusTranscribeWavDetailed(_wavPath: string, _language?: string | null): Promise<string> {
+    return '{"text":"","words":[]}';
   }
   async cactusRelease(): Promise<void> {}
   async splitWavToChunks(wavPath: string, _chunkSeconds: number): Promise<string[]> {

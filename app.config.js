@@ -21,7 +21,7 @@ module.exports = ({ config }) => {
     ...(owner ? { owner } : {}),
     name: 'RIP-IT',
     slug: 'rip-it',
-    version: '2.0.0',
+    version: '2.1.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
   scheme: 'rip-it',
@@ -44,7 +44,7 @@ module.exports = ({ config }) => {
       'android.permission.POST_NOTIFICATIONS',
     ],
     package: 'com.riplabs.ripit',
-    versionCode: 9,
+    versionCode: 10,
   },
   web: {
     output: 'single',

@@ -1,6 +1,14 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
+export interface PickedLocalMedia {
+  uri: string;
+  name: string;
+  size: number;
+}
+
 declare class ExpoMediaTranscriberModule extends NativeModule {
+  pickLocalMedia(): Promise<PickedLocalMedia | null>;
+  startLocalTranscription(uri: string, displayName: string): void;
   startTranscription(url: string): void;
   stopTranscription(): void;
   updateTranscriptionProgress(progress: number): void;
@@ -10,6 +18,7 @@ declare class ExpoMediaTranscriberModule extends NativeModule {
   sendTextToApp(packageName: string, text: string): Promise<string>;
   cactusInitBundled(): Promise<boolean>;
   cactusTranscribeWav(wavPath: string, language?: string | null): Promise<string>;
+  cactusTranscribeWavDetailed(wavPath: string, language?: string | null): Promise<string>;
   cactusRelease(): Promise<void>;
   splitWavToChunks(wavPath: string, chunkSeconds: number): Promise<string[]>;
 }
