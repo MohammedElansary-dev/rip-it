@@ -6,7 +6,8 @@ import { Platform } from 'react-native';
 // developed and iterated in a browser without a device.
 // ---------------------------------------------------------------------------
 
-import ExpoMediaTranscriber from '../../modules/expo-media-transcriber/src/ExpoMediaTranscriberModule';
+import ExpoMediaTranscriber, { PickedLocalMedia } from '../../modules/expo-media-transcriber/src/ExpoMediaTranscriberModule';
+export type { PickedLocalMedia };
 
 // ------------------------------------------------------------------
 // Mock event emitter for web — simulates the native module lifecycle
@@ -96,6 +97,13 @@ function mockStopTranscription() {
 export const transcriberService =
   Platform.OS === 'web'
     ? {
+        pickLocalMedia: async (): Promise<PickedLocalMedia | null> => ({
+          uri: 'mock://sample_video.mp4',
+          name: 'sample_video.mp4',
+          size: 4_200_000,
+        }),
+        startLocalTranscription: (_uri: string, displayName: string) =>
+          mockStartTranscription(`local://${displayName}`),
         startTranscription: mockStartTranscription,
         stopTranscription: mockStopTranscription,
         updateTranscriptionProgress: (_progress: number) => {},
@@ -111,6 +119,9 @@ export const transcriberService =
         addListener: webEmitter.addListener.bind(webEmitter),
       }
     : {
+        pickLocalMedia: () => ExpoMediaTranscriber.pickLocalMedia(),
+        startLocalTranscription: (uri: string, displayName: string) =>
+          ExpoMediaTranscriber.startLocalTranscription(uri, displayName),
         startTranscription: (url: string) => ExpoMediaTranscriber.startTranscription(url),
         stopTranscription: () => ExpoMediaTranscriber.stopTranscription(),
         updateTranscriptionProgress: (progress: number) =>

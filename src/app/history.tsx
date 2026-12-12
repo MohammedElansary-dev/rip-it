@@ -1,7 +1,7 @@
 import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { clearHistory, getDb, getTranscriptions, Transcription } from '@/db/db';
 import { AppSettings, getSettings } from '@/utils/settings';
-import { ExportFormat, formatAsSrt, formatAsTimed, parseStoredWords, saveSrtFile } from '@/utils/subtitles';
+import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, parseStoredWords, saveSrtFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useFocusEffect } from 'expo-router';
@@ -137,6 +137,13 @@ export default function HistoryScreen() {
 
   const getSourceInfo = (url: string) => {
     const lower = url.toLowerCase();
+    if (lower.startsWith('local://')) {
+      const isVideo = /\.(mp4|mkv|mov|webm|avi|3gp|m4v)$/.test(lower);
+      return {
+        icon: (isVideo ? 'movie' : 'audiotrack') as 'movie' | 'audiotrack',
+        label: 'Local File',
+      };
+    }
     if (lower.includes('youtube.com') || lower.includes('youtu.be'))
       return { icon: 'smart-display' as const, label: 'YouTube' };
     if (lower.includes('instagram.com'))
@@ -316,10 +323,14 @@ export default function HistoryScreen() {
 
               {/* Modal Body */}
               <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={false}>
-                <Text style={styles.modalMetaLabel}>SOURCE URL</Text>
+                <Text style={styles.modalMetaLabel}>
+                  {selectedItem.url.startsWith('local://') ? 'SOURCE FILE' : 'SOURCE URL'}
+                </Text>
                 <View style={styles.modalUrlRow}>
-                  <Text style={[styles.modalUrl, { flex: 1 }]}>{selectedItem.url}</Text>
-                  <Pressable onPress={() => handleCopyUrl(selectedItem.url)} hitSlop={8} style={{ marginLeft: 8 }}>
+                  <Text style={[styles.modalUrl, { flex: 1 }]}>
+                    {formatSourceDisplay(selectedItem.url)}
+                  </Text>
+                  <Pressable onPress={() => handleCopyUrl(formatSourceDisplay(selectedItem.url))} hitSlop={8} style={{ marginLeft: 8 }}>
                     <MaterialIcons name="content-copy" size={15} color={C.accentLime} />
                   </Pressable>
                 </View>

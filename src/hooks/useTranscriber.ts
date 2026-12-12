@@ -29,6 +29,12 @@ export interface UseTranscriberReturn {
   transcribedWords: TranscriptWord[];
   error: string;
   startTranscription: (url: string, modelId: string, language?: string) => Promise<void>;
+  startLocalTranscription: (
+    uri: string,
+    displayName: string,
+    modelId: string,
+    language?: string
+  ) => Promise<void>;
   stopTranscription: () => Promise<void>;
 }
 
@@ -72,13 +78,18 @@ export function useTranscriber(): UseTranscriberReturn {
     }
   };
 
-  const startTranscription = async (url: string, modelId: string, language?: string) => {
+  const beginJob = async (
+    sourceIdentifier: string,
+    modelId: string,
+    language: string | undefined,
+    launchNative: () => void
+  ) => {
     if (isTranscribing || isStartingRef.current) return;
     isStartingRef.current = true;
     cancelledRef.current = false;
 
     setStatus('initializing');
-    setCurrentUrl(url);
+    setCurrentUrl(sourceIdentifier);
     setTranscribedText('');
     setTranscribedWords([]);
     setError('');
@@ -89,7 +100,7 @@ export function useTranscriber(): UseTranscriberReturn {
       language || (model?.requiresLanguage ? 'en' : 'auto');
 
     await writeLog(
-      `startTranscription requested for URL: "${url}" using model: "${modelId}" (lang=${resolvedLang})`,
+      `Transcription requested for "${sourceIdentifier}" using model: "${modelId}" (lang=${resolvedLang})`,
       'INFO'
     );
 
@@ -113,8 +124,7 @@ export function useTranscriber(): UseTranscriberReturn {
       }
 
       setStatus('downloading');
-      await writeLog('Calling native module startTranscription...', 'INFO');
-      transcriberService.startTranscription(url);
+      launchNative();
     } catch (err: any) {
       await writeLog(`startTranscription error: ${err.message}`, 'ERROR');
       setError(err.message || 'Failed to start transcription');
@@ -122,6 +132,25 @@ export function useTranscriber(): UseTranscriberReturn {
     } finally {
       isStartingRef.current = false;
     }
+  };
+
+  const startTranscription = async (url: string, modelId: string, language?: string) => {
+    await beginJob(url, modelId, language, () => {
+      writeLog('Calling native module startTranscription...', 'INFO');
+      transcriberService.startTranscription(url);
+    });
+  };
+
+  const startLocalTranscription = async (
+    uri: string,
+    displayName: string,
+    modelId: string,
+    language?: string
+  ) => {
+    await beginJob(`local://${displayName}`, modelId, language, () => {
+      writeLog(`Calling native module startLocalTranscription for "${displayName}"...`, 'INFO');
+      transcriberService.startLocalTranscription(uri, displayName);
+    });
   };
 
   useEffect(() => {
@@ -273,6 +302,7 @@ export function useTranscriber(): UseTranscriberReturn {
     transcribedWords,
     error,
     startTranscription,
+    startLocalTranscription,
     stopTranscription,
   };
 }

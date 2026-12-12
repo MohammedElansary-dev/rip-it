@@ -1,6 +1,14 @@
 import { NativeModule, requireNativeModule } from 'expo';
 
+export interface PickedLocalMedia {
+  uri: string;
+  name: string;
+  size: number;
+}
+
 declare class ExpoMediaTranscriberModule extends NativeModule {
+  pickLocalMedia(): Promise<PickedLocalMedia | null>;
+  startLocalTranscription(uri: string, displayName: string): void;
   startTranscription(url: string): void;
   stopTranscription(): void;
   updateTranscriptionProgress(progress: number): void;

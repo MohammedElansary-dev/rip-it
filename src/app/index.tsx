@@ -1,9 +1,10 @@
 import { FormatSwitcher } from '@/components/FormatSwitcher';
 import { useTranscriber } from '@/hooks/useTranscriber';
+import { PickedLocalMedia, transcriberService } from '@/services/transcriber';
 import { writeLog } from '@/utils/logger';
 import { getModelById, languageDisplayName, modelShortName } from '@/utils/models';
 import { getSettings, saveSettings } from '@/utils/settings';
-import { ExportFormat, formatAsSrt, formatAsTimed, saveSrtFile } from '@/utils/subtitles';
+import { ExportFormat, formatAsSrt, formatAsTimed, formatSourceDisplay, saveSrtFile } from '@/utils/subtitles';
 import { MaterialIcons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useShareIntentContext } from 'expo-share-intent';
@@ -40,7 +41,9 @@ const C = {
 };
 
 export default function TranscribeScreen() {
+  const [sourceMode, setSourceMode] = useState<'url' | 'local'>('url');
   const [url, setUrl] = useState('');
+  const [pickedFile, setPickedFile] = useState<PickedLocalMedia | null>(null);
   const selectedModelId = 'whistle';
   const [whistleLanguage, setWhistleLanguage] = useState('auto');
   const [languageSelectorVisible, setLanguageSelectorVisible] = useState(false);
@@ -78,6 +81,7 @@ export default function TranscribeScreen() {
     transcribedWords,
     error,
     startTranscription,
+    startLocalTranscription,
     stopTranscription,
   } = useTranscriber();
 
@@ -110,6 +114,7 @@ export default function TranscribeScreen() {
           resetShareIntent();
           return;
         }
+        setSourceMode('url');
         setUrl(v);
         setForceIdle(true); // snap back to input view so the link is ready to transcribe
         resetShareIntent();
@@ -126,7 +131,37 @@ export default function TranscribeScreen() {
         ? formatAsTimed(transcribedWords, currentUrl || url, promptPrefix, promptSuffix)
         : transcribedText;
 
+  const handlePickLocalFile = async () => {
+    try {
+      const picked = await transcriberService.pickLocalMedia();
+      if (picked) {
+        setPickedFile(picked);
+        await writeLog(`Picked local media: "${picked.name}" (${picked.size} bytes)`, 'INFO');
+      }
+    } catch (e: any) {
+      Alert.alert('File Picker Error', e?.message || 'Could not open file picker.');
+    }
+  };
+
+  const formatFileSize = (bytes: number) => {
+    if (!bytes || bytes <= 0) return '';
+    if (bytes >= 1024 * 1024) return ` · ${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return ` · ${Math.max(1, Math.round(bytes / 1024))} KB`;
+  };
+
   const handleTranscribe = async () => {
+    if (sourceMode === 'local') {
+      if (!pickedFile) {
+        Alert.alert('No File Selected', 'Please pick a video or audio file first.');
+        return;
+      }
+      await writeLog(`User tapped transcribe local file: "${pickedFile.name}"`, 'INFO');
+      setExportFormat('plain');
+      await startLocalTranscription(pickedFile.uri, pickedFile.name, selectedModelId, whistleLanguage);
+      setForceIdle(false);
+      return;
+    }
+
     if (!url.trim()) { Alert.alert('Empty URL', 'Please paste a valid media link first.'); return; }
     await writeLog(`User tapped transcribe: "${url.trim()}"`, 'INFO');
     setExportFormat('plain');
@@ -264,11 +299,15 @@ export default function TranscribeScreen() {
                   </Text>
                 </View>
                 <Text style={s.activeTitle} numberOfLines={1}>
-                  {url.length > 44 ? url.slice(0, 44) + '…' : url}
+                  {(() => {
+                    const label = formatSourceDisplay(currentUrl || (sourceMode === 'local' ? pickedFile?.name : url));
+                    return label.length > 44 ? label.slice(0, 44) + '…' : label;
+                  })()}
                 </Text>
                 <Text style={s.activeSub}>
                   {status === 'initializing' ? 'Loading AI model…'
-                    : status === 'downloading' ? 'Fetching audio stream…'
+                    : status === 'downloading'
+                      ? (currentUrl.startsWith('local://') ? 'Extracting audio from local file…' : 'Fetching audio stream…')
                     : status === 'transcribing' ? `${shortName(selectedModelId)} running on-device…`
                     : status === 'finished' ? 'Saved to history.'
                     : status === 'error' ? (error || 'An error occurred.')
@@ -350,7 +389,7 @@ export default function TranscribeScreen() {
                       </Pressable>
                     </>
                   )}
-                  <Pressable onPress={() => { setUrl(''); setExportFormat('plain'); setForceIdle(true); }} style={[s.btn, s.btnOutline, { flex: 1 }]}>
+                  <Pressable onPress={() => { setUrl(''); setPickedFile(null); setExportFormat('plain'); setForceIdle(true); }} style={[s.btn, s.btnOutline, { flex: 1 }]}>
                     <MaterialIcons name="add" size={16} color={C.secondary} />
                     <Text style={[s.btnText, { color: C.secondary }]}>New</Text>
                   </Pressable>
@@ -439,37 +478,89 @@ export default function TranscribeScreen() {
       <ScrollView contentContainerStyle={s.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={{ marginBottom: 8 }}>
           <Text style={s.pageTitle}>New Transcription</Text>
-          <Text style={s.pageSub}>Paste a media URL to begin offline transcription.</Text>
+          <Text style={s.pageSub}>Paste a link or pick a local file to transcribe offline.</Text>
         </View>
 
-        {/* URL Input */}
+        {/* Source Input Card (Link or Local File) */}
         <View style={s.card}>
-          <Text style={s.fieldLabel}>SOURCE AUDIO URL</Text>
-          <View style={s.inputRow}>
-            <MaterialIcons name="link" size={16} color={C.muted} style={{ marginRight: 8 }} />
-            <TextInput
-              style={s.textInput}
-              placeholder="https://..."
-              placeholderTextColor={C.muted}
-              value={url}
-              onChangeText={setUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              keyboardType="url"
-            />
-            {url ? (
-              <Pressable onPress={() => setUrl('')} hitSlop={8}>
-                <MaterialIcons name="close" size={16} color={C.muted} />
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={async () => { const t = await Clipboard.getStringAsync(); if (t) setUrl(t); }}
-                style={s.pasteBtn}
-              >
-                <Text style={s.pasteBtnText}>PASTE</Text>
-              </Pressable>
-            )}
+          <View style={s.modeBar}>
+            <Pressable
+              onPress={() => setSourceMode('url')}
+              style={[s.modeCell, sourceMode === 'url' && s.modeCellActive]}
+            >
+              <Text style={[s.modeLabel, sourceMode === 'url' && s.modeLabelActive]}>LINK</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setSourceMode('local')}
+              style={[s.modeCell, s.modeCellBorder, sourceMode === 'local' && s.modeCellActive]}
+            >
+              <Text style={[s.modeLabel, sourceMode === 'local' && s.modeLabelActive]}>LOCAL FILE</Text>
+            </Pressable>
           </View>
+
+          {sourceMode === 'url' ? (
+            <>
+              <Text style={s.fieldLabel}>SOURCE AUDIO URL</Text>
+              <View style={s.inputRow}>
+                <MaterialIcons name="link" size={16} color={C.muted} style={{ marginRight: 8 }} />
+                <TextInput
+                  style={s.textInput}
+                  placeholder="https://..."
+                  placeholderTextColor={C.muted}
+                  value={url}
+                  onChangeText={setUrl}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                />
+                {url ? (
+                  <Pressable onPress={() => setUrl('')} hitSlop={8}>
+                    <MaterialIcons name="close" size={16} color={C.muted} />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={async () => { const t = await Clipboard.getStringAsync(); if (t) setUrl(t); }}
+                    style={s.pasteBtn}
+                  >
+                    <Text style={s.pasteBtnText}>PASTE</Text>
+                  </Pressable>
+                )}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={s.fieldLabel}>LOCAL VIDEO OR AUDIO FILE</Text>
+              <Pressable onPress={handlePickLocalFile} style={s.inputRow}>
+                <MaterialIcons
+                  name={pickedFile ? 'movie' : 'folder-open'}
+                  size={16}
+                  color={pickedFile ? C.accentLime : C.muted}
+                  style={{ marginRight: 8 }}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[s.textInput, !pickedFile && { color: C.muted }]}
+                >
+                  {pickedFile
+                    ? `${pickedFile.name}${formatFileSize(pickedFile.size)}`
+                    : 'Tap to select video or audio…'}
+                </Text>
+                {pickedFile ? (
+                  <Pressable
+                    onPress={(e) => { e.stopPropagation(); setPickedFile(null); }}
+                    hitSlop={8}
+                    style={{ marginLeft: 8 }}
+                  >
+                    <MaterialIcons name="close" size={16} color={C.muted} />
+                  </Pressable>
+                ) : (
+                  <View style={s.pasteBtn}>
+                    <Text style={s.pasteBtnText}>BROWSE</Text>
+                  </View>
+                )}
+              </Pressable>
+            </>
+          )}
         </View>
 
         {/* Model Card */}
@@ -573,6 +664,12 @@ const s = StyleSheet.create({
 
   card: { backgroundColor: C.surfaceContainer, borderWidth: 1, borderColor: C.outline, padding: 14, gap: 10 },
   fieldLabel: { fontSize: 10, fontWeight: '600', color: C.secondary, letterSpacing: 1.2, textTransform: 'uppercase' },
+  modeBar: { flexDirection: 'row', backgroundColor: C.surface, borderWidth: 1, borderColor: C.outline },
+  modeCell: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+  modeCellBorder: { borderLeftWidth: 1, borderLeftColor: C.outline },
+  modeCellActive: { backgroundColor: C.accentLime },
+  modeLabel: { fontSize: 10, fontWeight: '700', letterSpacing: 1, color: C.secondary },
+  modeLabelActive: { color: C.accentLimeOnBg },
 
   inputRow: {
     flexDirection: 'row', alignItems: 'center',

@@ -253,7 +253,15 @@ export function formatAsSrt(words: TranscriptWord[]): string {
 }
 
 /**
- * Formats word timestamps as citeable `[MM:SS]` lines paired with the source URL and optional prompt wrapper.
+ * Strips the internal `local://` prefix for user-facing display.
+ */
+export function formatSourceDisplay(source?: string): string {
+  const trimmed = (source ?? '').trim();
+  return trimmed.startsWith('local://') ? trimmed.slice('local://'.length) : trimmed;
+}
+
+/**
+ * Formats word timestamps as citeable `[MM:SS]` lines paired with the source URL/file and optional prompt wrapper.
  */
 export function formatAsTimed(
   words: TranscriptWord[],
@@ -265,8 +273,8 @@ export function formatAsTimed(
   if (!cues.length) return '';
 
   const lines = cues.map((cue) => `${formatBracketTimestamp(cue.start)} ${cue.text}`).join('\n');
-  const cleanUrl = (url ?? '').trim();
-  const body = cleanUrl ? `Source: ${cleanUrl}\n\n${lines}` : lines;
+  const cleanSource = formatSourceDisplay(url);
+  const body = cleanSource ? `Source: ${cleanSource}\n\n${lines}` : lines;
 
   const sections: string[] = [];
   if (prefix?.trim()) sections.push(prefix.trim());
@@ -276,12 +284,22 @@ export function formatAsTimed(
 }
 
 /**
- * Builds a clean filename stem from a source URL or timestamp.
+ * Builds a clean filename stem from a source URL, local filename, or current date.
  */
 export function buildSrtFileName(url?: string): string {
+  const raw = (url ?? '').trim();
+  if (raw.startsWith('local://')) {
+    const fileName = raw.slice('local://'.length);
+    const stem = fileName
+      .replace(/\.[^.]+$/, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return `${stem || 'rip-it'}.srt`;
+  }
+
   const stamp = new Date().toISOString().slice(0, 10);
   try {
-    const match = (url ?? '').match(/^https?:\/\/(?:www\.)?([^./]+)/i);
+    const match = raw.match(/^https?:\/\/(?:www\.)?([^./]+)/i);
     const domain = match?.[1]?.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'rip-it';
     return `${domain}-${stamp}.srt`;
   } catch {
